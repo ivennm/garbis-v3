@@ -82,6 +82,8 @@ class FakeBrain:
         self.spec = {"route": True}                   # smart routing on (like locked in mode)
         self.route_fail = False
         self.routed: list[str] = []
+        self.chat_message = '"Hello chat, beep boop!"'   # what compose_chat() writes
+        self.composed: list[str] = []
 
     async def stream_sentences(self, text, source, image=None, context=""):
         self.images.append(image)
@@ -93,6 +95,12 @@ class FakeBrain:
                 await self.gate.wait()
             await asyncio.sleep(self.sentence_delay)
             yield s
+
+    async def compose_chat(self, text, streamer="the streamer"):
+        self.composed.append(text)
+        if self.fail:
+            raise ConnectionError("ollama down")
+        return self.chat_message
 
     async def route(self, text, source):
         self.routed.append(text)

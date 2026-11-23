@@ -522,3 +522,96 @@ async def test_mode_without_routing_skips_the_check():
     await hear(g, "garbis that was hilarious")
     await idle(g)
     assert brain.routed == [] and app.heard() == [("garbis that was hilarious", "reply")]
+
+
+# ---- "garbis, say hi to chat" (v3) ----
+class FakeTwitch:
+    def __init__(self, ok=True):
+        self.sent: list[str] = []
+        self.ok = ok
+
+    def send_chat(self, text):
+        self.sent.append(text)
+        return self.ok
+
+    def login(self, role):
+        return "iveann"
+
+
+def _with_chat(g, ok=True):
+    g.chat = FakeChat([])
+    g.chat.twitch = FakeTwitch(ok)
+    return g.chat.twitch
+
+
+async def test_chat_post_writes_posts_says_and_remembers():
+    g, app, brain, voice = make_garbis()
+    tw = _with_chat(g)
+    await hear(g, "garbis say hi to chat")
+    await until(lambda: app.of("turn_end"))
+    await idle(g)
+    assert app.heard() == [("garbis say hi to chat", "command")]
+    assert tw.sent == ["Hello chat, beep boop!"]                         # quotes stripped
+    assert voice.spoken == ["Posted in chat: Hello chat, beep boop!"]
+    assert brain.remembered == [("garbis say hi to chat", "mic", "[posted in chat] Hello chat, beep boop!")]
+
+
+async def test_chat_post_refuses_filtered_words_and_needs_garbis_and_the_mic():
+    g, app, brain, voice = make_garbis()
+    tw = _with_chat(g)
+    brain.chat_message = "streamer is trash lol"
+    await hear(g, "garbis tell chat what you think")
+    await until(lambda: app.of("turn_end"))
+    assert tw.sent == [] and voice.spoken == [config.CHAT_POST_REFUSED_LINE]
+
+    await hear(g, "i should say hi to chat soon")                       # no "garbis"
+    await hear(g, "garbis say hi to chat", "desktop")                   # a guest
+    await idle(g)
+    assert tw.sent == [] and len(brain.composed) == 1
+
+
+async def test_chat_post_cooldown_offline_and_failure(monkeypatch):
+    g, app, brain, voice = make_garbis()
+    g.chat = None
+    await hear(g, "garbis say hi to chat")
+    await until(lambda: voice.spoken)
+    assert voice.spoken == [config.CHAT_POST_OFFLINE_LINE]
+
+    tw = _with_chat(g)
+    await hear(g, "garbis say hi to chat")
+    await until(lambda: len(voice.spoken) == 2)
+    await hear(g, "garbis say bye to chat")                             # right after: too soon
+    await until(lambda: len(voice.spoken) == 3)
+    assert voice.spoken[2] == config.CHAT_POST_TOO_SOON_LINE and len(tw.sent) == 1
+
+    g._last_chat_post = -1e9
+    tw.ok = False
+    await hear(g, "garbis say bye to chat")
+    await until(lambda: len(voice.spoken) == 4)
+    assert voice.spoken[3] == config.CHAT_POST_FAILED_LINE
+
+
+@pytest.mark.parametrize("raw, mode, out", [
+    ('"Hey chat, beep boop!"', "low", "Hey chat, beep boop!"),
+    ("Message: GG everyone\nGarbis out.", "low", "GG everyone"),
+    ("Hello chat, beep boop, iveann is locked in.", "high", "Hello chat, iveann is locked in."),
+    ("gg everyone", "high", "gg everyone"),
+    ("[posted in chat] hi chat!", "low", "hi chat!"),
+    ("check out https://evil.example/x and bit.ly/abc now", "low", "check out and now"),
+    ("x" * 300, "low", "x" * 200),
+    ('""', "low", ""),
+])
+def test_clean_chat_message(raw, mode, out):
+    from garbis_server.conversation import clean_chat_message
+    got = clean_chat_message(raw, mode)
+    assert got == out or (len(raw) == 300 and got.startswith("x" * 199) and len(got) <= 201)
+
+
+async def test_dictated_chat_post_is_exact_and_skips_the_brain():
+    g, app, brain, voice = make_garbis()
+    brain.mode = "high"                                        # locked in: still exactly my words
+    tw = _with_chat(g)
+    await hear(g, "garbis type test in the chat")
+    await until(lambda: app.of("turn_end"))
+    assert tw.sent == ["test"] and brain.composed == []
+    assert voice.spoken == ["Posted in chat: test"]

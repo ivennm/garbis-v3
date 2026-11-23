@@ -48,6 +48,10 @@ class Twitch:
             uid = config.TWITCH_BROADCASTER_ID
         return uid
 
+    def login(self, role: str) -> str:
+        """The account's Twitch name, as saved by tools/twitch_auth.py ("" if unknown)."""
+        return (tt.load(self.tokens_path).get(role) or {}).get("login", "")
+
     def ready(self, role: str) -> bool:
         return bool(config.TWITCH_CLIENT_ID and self.user_id(role) and tt.load(self.tokens_path).get(role))
 

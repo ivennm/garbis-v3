@@ -30,7 +30,7 @@ from typing import Callable, Optional
 from . import PROTOCOL_VERSION, __version__, commands, config
 from .vad import SpeechEvent, SpeechSegmenter
 from .speech import in_character
-from .wordfilter import safe_name
+from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
 
@@ -62,6 +62,23 @@ def addressing(text: str) -> Optional[str]:
     if any(i < config.ADDRESS_HEAD or i >= len(words) - config.ADDRESS_TAIL for i in spots):
         return "direct"
     return "mentioned"
+
+
+def clean_chat_message(raw: str, mode: str, exact: bool = False) -> str:
+    """The model's chat message, ready to post: first line, no wrapping quotes / "Message:" label, no links,
+    no emojis-only junk, in character for the mode, at most CHAT_POST_MAX_CHARS. `exact`: words I dictated --
+    only links and the length limit apply (my "beep boop" stays mine)."""
+    lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip()]
+    msg = lines[0] if lines else ""
+    msg = re.sub(r"(?i)^\s*\[posted in chat\]\s*", "", msg)                # copied from memory
+    msg = re.sub(r"(?i)^(chat message|message|garbis)\s*:\s*", "", msg)
+    msg = msg.strip().strip('"\'“”‘’').strip()
+    msg = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "", msg)                 # never post links
+    msg = re.sub(r"(?<![\w@])[\w.-]+\.(?:com|net|org|gg|tv|ly|io|xyz)\b\S*", "", msg)
+    msg = " ".join(msg.split()) if exact else in_character(" ".join(msg.split()), mode, chat=True)
+    if len(msg) > config.CHAT_POST_MAX_CHARS:
+        msg = msg[:config.CHAT_POST_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return msg if re.search(r"[a-zA-Z0-9]", msg) else ""
 
 
 def might_need_routing(text: str) -> bool:
@@ -124,6 +141,7 @@ class Garbis:
         self.on_memory_changed = on_memory_changed     # (evicted) -> save + maybe re-prime
         self.on_mode_changed = on_mode_changed         # (mode) -> save state
         self.chat = chat                               # twitch.ChatReader, or None (no Twitch)
+        self._last_chat_post = -1e9                    # monotonic time of Garbis's last chat post
         self.turn: Optional[Turn] = None
         self.followup_until = 0.0
         self.last_turn_end = 0.0
@@ -282,9 +300,11 @@ class Garbis:
             return
 
         kind = commands.match(text)
-        if kind and kind.startswith("mode_") and ev.source != "mic":
-            kind = None                              # guests can't switch modes
+        if kind and (kind.startswith("mode_") or kind == "chat_post") and ev.source != "mic":
+            kind = None                              # guests can't switch modes or post in chat
         address = addressing(text)
+        if kind == "chat_post" and address != "direct":
+            kind = None                              # posting to everyone needs "garbis", every time
         if (kind == "chat" or (kind == "clip" and "clip that" not in commands._phrase(text))) and not (
                 address == "direct" or time.monotonic() < self.followup_until):
             kind = None              # "what's chat saying" / "record that" without "garbis": not for him
@@ -384,8 +404,50 @@ class Garbis:
             await self.set_mode(kind.removeprefix("mode_"))
         elif kind == "chat":
             await self._chat_recap(text)
+        elif kind == "chat_post":
+            await self._chat_post(text)
         else:
             await self.cmds.run(kind, text, self.say)
+
+    async def _chat_post(self, text: str):
+        """ "garbis, say hi to chat": he writes the message, posts it as the bot, and says what he posted."""
+        twitch = getattr(self.chat, "twitch", None)
+        if twitch is None or not self.chat.connected:
+            await self.say([config.CHAT_POST_OFFLINE_LINE])
+            return
+        if time.monotonic() - self._last_chat_post < config.CHAT_POST_MIN_GAP_S:
+            await self.say([config.CHAT_POST_TOO_SOON_LINE])
+            return
+        await self._cancel_turn()
+        self.ui.set_state("think")
+        try:
+            dictated = commands.dictated_chat_message(text)        # "type test in the chat" -> exactly "test"
+            if dictated:
+                message = clean_chat_message(dictated, self.brain.mode, exact=True)
+            else:
+                message = clean_chat_message(await self.brain.compose_chat(text), self.brain.mode)
+        except Exception as e:
+            log.warning("chat post: couldn't write it (%s)", e)
+            await self._speak_error()
+            self.ui.set_state("idle")
+            return
+        if not message or not is_clean(message):
+            log.info("chat post: refused %r", message)
+            await self.say([config.CHAT_POST_REFUSED_LINE])
+            return
+        self._last_chat_post = time.monotonic()
+        try:
+            sent = await asyncio.to_thread(twitch.send_chat, message)
+        except Exception as e:
+            log.warning("chat post failed: %s", e)
+            sent = False
+        if not sent:
+            await self.say([config.CHAT_POST_FAILED_LINE])
+            return
+        evicted = self.brain.remember(text, "mic", f"[posted in chat] {message}")   # so he knows he did it
+        if self.on_memory_changed:
+            self.on_memory_changed(evicted)
+        await self.say([config.CHAT_POSTED_LINE.format(message=message)])
 
     def _chat_prompt(self) -> tuple[str, str]:
         """(prompt with recent chat, "") or ("", a fixed line to say instead: chat offline / quiet)."""

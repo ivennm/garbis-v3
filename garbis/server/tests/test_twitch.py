@@ -157,13 +157,19 @@ async def test_clip_without_tokens_says_it_failed(tmp_path):
     ("Garbis, what's chat saying?", "chat"),
     ("garbis whats the chat saying", "chat"),
     ("hey garbis, catch me up on chat", "chat"),
-    ("garbis say hi to chat", None),
+    ("garbis say hi to chat", "chat_post"),
     ("I already read chatgpt's answer", None),
     ("garbis can you give me a summary of the chat?", "chat"),
     ("garbis, can you read me the twitch chat?", "chat"),
     ("garbis what is the chat saying?", "chat"),
     ("garbis what is the chassis?", None),
-    ("garbis tell chat i said hi", None),
+    ("garbis tell chat i said hi", "chat_post"),
+    ("garbis type something funny in the chat", "chat_post"),
+    ("garbis typing the chat test", "chat_post"),
+    ("garbis ask chat what game i should play next", "chat_post"),
+    ("garbis tell me what chat said", "chat"),
+    ("garbis what are people saying in chat", "chat"),
+    ("garbis what did chat say", "chat"),
     ("garbis did anyone say anything", "chat"),
     ("garbis what are the viewers up to", "chat"),
     ("garbis record that", "clip"),
@@ -172,3 +178,23 @@ async def test_clip_without_tokens_says_it_failed(tmp_path):
 def test_chat_phrases(text, kind):
     from garbis_server.commands import match
     assert match(text) == kind
+
+
+@pytest.mark.parametrize("text, words", [
+    ("garbis type test in the chat.", "test"),
+    ("garbis, type in the chat test", "test"),
+    ("garbis type in chat gg everyone", "gg everyone"),
+    ("garbis typing the chat test", "test"),                     # whisper's "type in"
+    ("Garbis, can you type hello everyone in the chat please?", "hello everyone"),
+    ("garbis post the word lol in chat", "lol"),
+    ("can you type gg in chat garbis", "gg"),
+    ("garbis type something funny in the chat", None),           # a description: Garbis writes it
+    ("garbis write a joke in chat", None),
+    ("garbis type a message in chat", None),
+    ("garbis say hi to chat", None),                             # say / tell / ask: Garbis writes it
+    ("garbis tell chat i will be right back", None),
+    ("garbis type in the chat that i'm taking a break", None),   # reported speech
+])
+def test_dictated_chat_message(text, words):
+    from garbis_server.commands import dictated_chat_message
+    assert dictated_chat_message(text) == words

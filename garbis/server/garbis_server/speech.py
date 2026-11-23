@@ -105,15 +105,17 @@ _BEEPS = re.compile(r"(?i)[\s,]*\b(?:beep|boop|bleep|bloop)(?:[\s,-]+(?:beep|boo
 _OWNER = None
 
 
-def in_character(text: str, mode: str) -> str:
+def in_character(text: str, mode: str, chat: bool = False) -> str:
     """Locked in mode: no "beep boop" and "sir" instead of the long title, whatever the model or a fixed
-    line said (v3, 2026-11-22). Regular mode is unchanged. Can return "" (the sentence was only beeps)."""
+    line said (v3, 2026-11-22). Regular mode is unchanged. Can return "" (the sentence was only beeps).
+    `chat`: a chat post -- beeps go, but names stay ("sir" means nothing to viewers) and so does lowercase."""
     if mode != "high":
         return text
     global _OWNER
     if _OWNER is None:
         _OWNER = re.compile(r"(?i)\b" + r"\s+".join(map(re.escape, config.OWNER_NAME.split())) + r"\b")
-    text = _OWNER.sub("sir", text)
+    if not chat:
+        text = _OWNER.sub("sir", text)
 
     def cut(m: re.Match) -> str:
         before, after = m.string[:m.start()], m.string[m.end():]
@@ -126,6 +128,6 @@ def in_character(text: str, mode: str) -> str:
     text = re.sub(r"^[,.!?…\s]+", "", text)
     text = re.sub(r",\s*([.!?…])", r"\1", text)
     text = re.sub(r"(?<![.])([.!?])\.(?![.])", r"\1", text)    # "minutes. Beep." -> "minutes." (keeps "...")
-    if text and text[0].islower():
+    if text and text[0].islower() and not chat:
         text = text[0].upper() + text[1:]
     return "" if not re.search(r"\w", text) else text

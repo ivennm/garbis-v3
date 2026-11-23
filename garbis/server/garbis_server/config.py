@@ -107,6 +107,33 @@ CHAT_ASKS = (
     "talking", "going on", "happening", "catch me up", "check", "anything in", "what's in", "what is in",
     "chat think", "chat thinks", "look at", "messages", "up to",
 )
+# "garbis, say hi to chat" / "type something funny in the chat" / "ask chat what I should play" (v3, 2026-11-23):
+# Garbis writes the message and posts it as the bot. Matched when one of CHAT_POST_VERBS is said AND one of
+# CHAT_POST_TARGETS ("in chat", "to chat", "tell chat"...), so "tell me what chat said" stays a recap.
+# Mic only, "garbis" required (not even the follow-up window): it goes out to everyone watching.
+CHAT_POST_VERBS = ("type", "typing", "say", "tell", "post", "send", "write", "put", "ask", "let", "remind", "thank",
+                   "drop", "announce", "welcome", "greet", "shout")
+CHAT_POST_TARGETS = ("in chat", "in the chat", "into chat", "into the chat", "to chat", "to the chat",
+                     "tell chat", "tell the chat", "ask chat", "ask the chat", "let chat", "let the chat",
+                     "remind chat", "remind the chat", "thank chat", "thank the chat", "welcome chat",
+                     "greet chat", "chat that", "in twitch chat", "to twitch chat",
+                     "type the chat", "typing the chat", "typing in chat", "typing in the chat")   # whisper
+CHAT_POST_MAX_CHARS = 200
+CHAT_POST_MIN_GAP_S = 5            # at most one post this often (a stuck loop can't spam chat)
+CHAT_POST_PROMPT = (
+    "\n\n[Write the Twitch chat message for this request. You'll post it in my chat as yourself, Garbis, "
+    "talking TO my viewers, not to me. You're not the streamer: talk about me in the third person. Examples: "
+    "\"ask chat what I should play\" -> What should the boss play next, chat?; \"tell chat I'll be right "
+    "back\" -> Back in a sec, chat, hold tight!; \"thank chat\" -> Thanks for hanging out, chat!. If I "
+    "dictated exact words (\"type gg everyone\"), post just those words. One short line, under 150 "
+    "characters, no hashtags, no links, no quotation marks. Reply with only the message.]"
+)
+CHAT_POSTED_LINE = "Posted in chat: {message}"
+CHAT_POST_REFUSED_LINE = "I'm not posting that one."
+CHAT_POST_OFFLINE_LINE = "I can't post in chat right now, my Twitch connection is down."
+CHAT_POST_FAILED_LINE = "Twitch didn't take my message, sorry."
+CHAT_POST_TOO_SOON_LINE = "Give me a few seconds before the next chat message."
+
 # Clips by voice: "clip that" plus these, anywhere in the phrase (no wake word needed, like "clip that").
 CLIP_PHRASES = ("clip that", "clip this", "clip it", "make a clip", "save that moment", "save this moment",
                 "record that", "save that clip")
@@ -184,7 +211,11 @@ OWNER_NAME = "Supreme Master Leader Sama"      # locked in mode swaps this for "
 _OWNER_LOCKED = ("Always call me 'sir'. Never call me Supreme Master Leader Sama, even if earlier messages in this "
                  "chat did. ")
 _STYLE_LOCKED = ("You're locked in: calm, sharp and focused, with a dry, understated wit, like a capable butler. "
-                 "Never say 'beep', 'boop' or make any robot sounds, even if earlier messages in this chat did. ")
+                 "Never say 'beep', 'boop' or make any robot sounds of your own, even if earlier messages in this "
+                 "chat did. Locked in changes your tone, not what you can do: you still write poems, jokes and "
+                 "stories, play along with silly requests (if I ask you to say meow, say meow), and help with "
+                 "anything. Never say you can't do creative things or that something isn't one of your "
+                 "functions; just do it, briefly and well. ")
 _SHORT_LOCKED = "Reply with very short responses, do not say too much. "
 _SOURCES_LOCKED = _sources("sir")
 _MEMORY = "Earlier messages in this conversation are just context, do not recite them back UNLESS asked to."
@@ -194,7 +225,9 @@ CHAT_AWARE_REMINDER = ("\n\n[You CAN read my Twitch chat: when I ask what chat i
 # v3: without this he tells people he can't see Twitch chat, even right after reading it out
 _TWITCH = (" You are connected to my Twitch stream's chat. When I ask what chat is saying, the latest chat "
            "messages are shown to you right then, and you sum them up. So never say you can't read Twitch chat; "
-           "if I ask about chat and no messages are shown, say you didn't catch it and to ask again.")
+           "if I ask about chat and no messages are shown, say you didn't catch it and to ask again. "
+           "You can also post in my chat when I ask you to; your posts show up as [posted in chat] in this "
+           "conversation.")
 
 HIGH_SUFFIX = (" Be accurate. If you don't know, say so; don't make numbers up. Keep it spoken-length. "
                "Your reply is read aloud: plain spoken sentences only, no emojis, no lists, no markdown. "
@@ -231,7 +264,8 @@ MODES = {
                    + HIGH_SUFFIX),
         # no _MAKE_UP. Appended to each new message (not to memory): memory is full of regular-mode replies with
         # beeps and the long title, and the model copies them unless reminded right where it starts answering.
-        "reminder": "\n\n[Locked in mode: address me as 'sir'. No beeps, no boops, no robot sounds.]",
+        "reminder": ("\n\n[Locked in mode: address me as 'sir'. No beeps, no boops, no robot sounds. Do what I "
+                     "ask, creative or silly requests included.]"),
         "decide": _DECIDE_STRICT,
         "route": True,       # qwen3:4b: 9/9 right on the phrases that reach the check (2026-11-22)
     },

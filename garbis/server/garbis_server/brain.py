@@ -95,6 +95,16 @@ class Brain:
         )
         return reply["message"]["content"].strip().upper().startswith("YES")
 
+    async def compose_chat(self, text: str, streamer: str = "the streamer") -> str:
+        """The chat message for "garbis, say hi to chat" (raw; the caller cleans and filters it)."""
+        prompt = config.CHAT_POST_PROMPT.replace("{streamer}", streamer)
+        messages = self._history() + [{"role": "user", "content": tag(text, "mic") + prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=80),
+        )
+        return reply["message"]["content"]
+
     async def route(self, text: str, source: str) -> str:
         """Smart routing: "LOOK" or "ANSWER" for a hinted message that didn't match an exact phrase.
         Same prefix as a real turn (system prompt + memory), so it only reads the new message."""
