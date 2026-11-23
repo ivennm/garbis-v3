@@ -159,6 +159,15 @@ async def test_clip_without_tokens_says_it_failed(tmp_path):
     ("hey garbis, catch me up on chat", "chat"),
     ("garbis say hi to chat", None),
     ("I already read chatgpt's answer", None),
+    ("garbis can you give me a summary of the chat?", "chat"),
+    ("garbis, can you read me the twitch chat?", "chat"),
+    ("garbis what is the chat saying?", "chat"),
+    ("garbis what is the chassis?", None),
+    ("garbis tell chat i said hi", None),
+    ("garbis did anyone say anything", "chat"),
+    ("garbis what are the viewers up to", "chat"),
+    ("garbis record that", "clip"),
+    ("garbis save that moment", "clip"),
 ])
 def test_chat_phrases(text, kind):
     from garbis_server.commands import match

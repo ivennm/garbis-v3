@@ -78,6 +78,10 @@ class FakeBrain:
         self.images: list[bytes | None] = []          # image passed to each stream_sentences call
         self.contexts: list[str] = []                 # context passed to each stream_sentences call
         self.restored = 0
+        self.route_answer = "ANSWER"                  # what route() says
+        self.spec = {"route": True}                   # smart routing on (like locked in mode)
+        self.route_fail = False
+        self.routed: list[str] = []
 
     async def stream_sentences(self, text, source, image=None, context=""):
         self.images.append(image)
@@ -89,6 +93,13 @@ class FakeBrain:
                 await self.gate.wait()
             await asyncio.sleep(self.sentence_delay)
             yield s
+
+    async def route(self, text, source):
+        self.routed.append(text)
+        await asyncio.sleep(0)
+        if self.route_fail:
+            raise ConnectionError("ollama down")
+        return self.route_answer
 
     async def should_chime_in(self, text, source):
         self.chime_asked.append(text)

@@ -90,6 +90,8 @@ def test_is_stop(text, stop):
     ("garbis locked in", "mode_high"),
     ("Garbis, lock out!", "mode_low"),
     ("garbis regular mode", "mode_low"),
+    ("garbis, luck out.", "mode_low"),
+    ("Garbis, luck in.", "mode_high"),
     ("garbis how do i lock in on this boss", None),   # whole phrase must match
     ("lock in", None),                                # wake word required
     ("garbis think hard", None),                      # old phrase is gone

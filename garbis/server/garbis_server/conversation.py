@@ -64,10 +64,29 @@ def addressing(text: str) -> Optional[str]:
     return "mentioned"
 
 
+def might_need_routing(text: str) -> bool:
+    """Has a word (or phrase) that hints the screen might be wanted (config.ROUTE_HINTS)."""
+    t = " " + " ".join(re.findall(r"[a-z]+", text.lower())) + " "
+    return config.ROUTE_ENABLED and any(f" {h} " in t for h in config.ROUTE_HINTS)
+
+
+def points_at_something(text: str) -> bool:
+    """ "this" / "these" pointing at a thing ("is this skin rare", "who made this", "how do I fix this code"):
+    almost always something on the screen. Not "this song" (audio), "this week" (time) or "this is so fun".
+    v3 (2026-11-22): beat the LLM check on new phrases, 16/16 vs 8-9/16, and costs nothing."""
+    words = re.findall(r"[a-z']+", text.lower())
+    for i, w in enumerate(words):
+        if w in ("this", "these"):
+            nxt = words[i + 1] if i + 1 < len(words) else ""
+            if nxt not in config.NOT_ON_SCREEN_AFTER_THIS:
+                return True
+    return False
+
+
 def wants_screen(text: str) -> bool:
-    """Is this a question about what's on the screen? (SCREEN_PHRASES, matched on word boundaries)"""
+    """Is this a question about what's on the screen? (SCREEN_PHRASES on word boundaries, or "this" + a thing)"""
     t = " " + " ".join(re.findall(r"[a-z']+", text.lower())) + " "
-    return any(f" {p} " in t or f" {p}s " in t for p in config.SCREEN_PHRASES)
+    return any(f" {p} " in t or f" {p}s " in t for p in config.SCREEN_PHRASES) or points_at_something(text)
 
 
 class Turn:
@@ -80,6 +99,8 @@ class Turn:
         self.vision = False           # a question about the screen: answered by the vision model
         self.context = ""             # extra text for the LLM only (recent chat); not remembered
         self.event = False            # a stream-event thank-you: no memory, no follow-up window, no error line
+        self.route = False            # ask the brain first: LOOK or ANSWER (smart routing)
+        self.heard_label = ""         # routed turns post their "heard" line once the route is known
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
         self.started_at = time.monotonic()
@@ -264,8 +285,9 @@ class Garbis:
         if kind and kind.startswith("mode_") and ev.source != "mic":
             kind = None                              # guests can't switch modes
         address = addressing(text)
-        if kind == "chat" and not (address == "direct" or time.monotonic() < self.followup_until):
-            kind = None                              # "what's chat saying" without "garbis": not for him
+        if (kind == "chat" or (kind == "clip" and "clip that" not in commands._phrase(text))) and not (
+                address == "direct" or time.monotonic() < self.followup_until):
+            kind = None              # "what's chat saying" / "record that" without "garbis": not for him
 
         if ev.source == "mic":
             turn = self.turn
@@ -298,16 +320,11 @@ class Garbis:
                 self._heard("mic", text, "command")
                 self._spawn(self._run_command(kind, text))
             elif address == "direct":
-                look = wants_screen(text)
-                self._heard("mic", text, "look" if look else "reply")
-                self._start_turn(text, "mic", t_heard, t_stt, vision=look)
+                self._mic_turn(text, t_heard, t_stt, "reply")
             elif address == "mentioned":
-                self._heard("mic", text, "mentioned")
-                self._start_turn(text, "mic", t_heard, t_stt, optional=True)
+                self._mic_turn(text, t_heard, t_stt, "mentioned", optional=True)
             elif time.monotonic() < self.followup_until:
-                look = wants_screen(text)
-                self._heard("mic", text, "look" if look else "followup")
-                self._start_turn(text, "mic", t_heard, t_stt, vision=look)
+                self._mic_turn(text, t_heard, t_stt, "followup")
             else:
                 self._heard("mic", text, "ignored")
                 if not self.mic_speaking:
@@ -330,6 +347,38 @@ class Garbis:
         else:
             self._heard("desktop", text, "ignored")
 
+    def _mic_turn(self, text: str, t_heard: float, t_stt: float, label: str, optional: bool = False):
+        """A question from the mic: exact screen phrases look right away, hinted ones get routed first."""
+        if wants_screen(text):
+            self._heard("mic", text, "look")
+            self._start_turn(text, "mic", t_heard, t_stt, vision=True)
+        elif self.brain.spec.get("route") and might_need_routing(text):
+            turn = self._start_turn(text, "mic", t_heard, t_stt, optional=optional)
+            turn.route, turn.heard_label = True, label          # _heard() once the route is known
+        else:
+            self._heard("mic", text, label)
+            self._start_turn(text, "mic", t_heard, t_stt, optional=optional)
+
+    async def _route(self, turn: Turn) -> bool:
+        """Smart routing (config.ROUTE_PROMPT): look at the screen, or answer normally. Always True (the turn
+        goes on); kept as a bool so other routes can end the turn later."""
+        if not turn.optional:
+            self.ui.set_state("think")           # overheard mentions stay quiet until he decides to speak
+        try:
+            choice = await self.brain.route(turn.text, turn.source)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("routing check failed (%s); answering normally", e)
+            choice = "ANSWER"
+        log.info("Garbis: routed -> %s", choice)
+        if choice == "LOOK":
+            turn.vision, turn.optional = True, False
+            self._heard(turn.source, turn.text, "look")
+        else:
+            self._heard(turn.source, turn.text, turn.heard_label or "reply")
+        return True
+
     async def _run_command(self, kind: str, text: str):
         if kind.startswith("mode_"):
             await self.set_mode(kind.removeprefix("mode_"))
@@ -338,20 +387,26 @@ class Garbis:
         else:
             await self.cmds.run(kind, text, self.say)
 
-    async def _chat_recap(self, text: str):
-        """ "garbis, what's chat saying?": an LLM turn with recent chat in front of the question (v3)."""
+    def _chat_prompt(self) -> tuple[str, str]:
+        """(prompt with recent chat, "") or ("", a fixed line to say instead: chat offline / quiet)."""
         if self.chat is None or not self.chat.connected:
-            await self.say([config.CHAT_OFFLINE_LINE])
-            return
+            return "", config.CHAT_OFFLINE_LINE
         msgs = self.chat.since(config.CHAT_SUMMARY_WINDOW_S)[-config.CHAT_SUMMARY_MAX_MESSAGES:]
         if not msgs:
-            await self.say([config.CHAT_QUIET_LINE])
-            return
-        lines = "\n".join(f"{safe_name(m.name)}: {' '.join(m.text.split())}" for m in msgs)
+            return "", config.CHAT_QUIET_LINE
+        lines = "\n".join(f"{'YOU' if m.mine else safe_name(m.name)}: {' '.join(m.text.split())}" for m in msgs)
         hidden = self.chat.hidden_since(config.CHAT_SUMMARY_WINDOW_S)
         note = config.CHAT_HIDDEN_NOTE.format(count=hidden) if hidden else ""
+        return config.CHAT_SUMMARY_PROMPT.replace("{chat}", lines).replace("{hidden}", note), ""   # {question}: brain
+
+    async def _chat_recap(self, text: str):
+        """ "garbis, what's chat saying?": an LLM turn with recent chat around the question (v3)."""
+        prompt, line = self._chat_prompt()
+        if line:
+            await self.say([line])
+            return
         await self._cancel_turn()
-        turn = self._start_turn(text, "mic", context=config.CHAT_SUMMARY_PROMPT.format(chat=lines, hidden=note))
+        turn = self._start_turn(text, "mic", context=prompt)
         await asyncio.wait([turn.task])
 
     async def announce(self, prompt: str):
@@ -423,6 +478,15 @@ class Garbis:
     async def _run_turn(self, turn: Turn, prev_task: Optional[asyncio.Task] = None):
         if prev_task and not prev_task.done():
             await asyncio.wait([prev_task])       # never two turns playing at once
+        if turn.route:
+            # routed first: a LOOK / CHAT / CLIP is clearly meant for him, even if "garbis" was mid-sentence
+            try:
+                if not await self._route(turn):
+                    return
+            except asyncio.CancelledError:
+                if self.turn is turn:
+                    self.turn = None
+                raise
         if turn.optional and not await self._chime_in(turn):
             return
         self.ui.set_state("think")

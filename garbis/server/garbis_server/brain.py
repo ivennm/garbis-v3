@@ -9,6 +9,7 @@ has to read the new message each turn (0.3 s to first word instead of 2.4 s).
 """
 import base64
 import logging
+import re
 from typing import AsyncIterator
 
 import ollama
@@ -48,9 +49,14 @@ class Brain:
         return [{"role": "system", "content": self.spec["system"]}] + [dict(m) for m in self.memory.messages]
 
     def messages(self, text: str, source: str, context: str = "") -> list[dict]:
-        """`context` (e.g. recent chat) goes in front of this message only; memory keeps just `text`."""
+        """`context` (e.g. recent chat) wraps this message only; memory keeps just `text`. If it contains
+        "{question}", the question goes there (instructions after it), otherwise in front of it."""
         reminder = self.spec.get("reminder", "")       # locked in mode's style nudge; never stored in memory
-        return self._history() + [{"role": "user", "content": context + tag(text, source) + reminder}]
+        question = tag(text, source)
+        if not context and re.search(r"\b(chat|chats|twitch)\b", text.lower()):
+            reminder = config.CHAT_AWARE_REMINDER + reminder
+        content = context.replace("{question}", question) if "{question}" in context else context + question
+        return self._history() + [{"role": "user", "content": content + reminder}]
 
     async def warmup(self):
         """Loads the current model into video memory (an empty generate)."""
@@ -88,6 +94,17 @@ class Brain:
             keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.2),
         )
         return reply["message"]["content"].strip().upper().startswith("YES")
+
+    async def route(self, text: str, source: str) -> str:
+        """Smart routing: "LOOK" or "ANSWER" for a hinted message that didn't match an exact phrase.
+        Same prefix as a real turn (system prompt + memory), so it only reads the new message."""
+        messages = self._history() + [{"role": "user", "content": tag(text, source) + config.ROUTE_PROMPT}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.0),
+        )
+        words = re.findall(r"[A-Z]+", reply["message"]["content"].upper())
+        return "LOOK" if words and words[0] in ("YES", "LOOK") else "ANSWER"
 
     async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
                                context: str = "") -> AsyncIterator[str]:

@@ -112,6 +112,7 @@ class ChatMessage:
     name: str            # display name
     text: str
     at: float            # time.time()
+    mine: bool = False   # sent by the streamer's own account
 
 
 @dataclass
@@ -276,6 +277,7 @@ class ChatReader:
             name=event.get("chatter_user_name", ""),
             text=(event.get("message") or {}).get("text", ""),
             at=time.time(),
+            mine=event.get("chatter_user_id") == self.twitch.user_id("broadcaster"),
         )
         bits = int((event.get("cheer") or {}).get("bits") or 0)
         if bits:

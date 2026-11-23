@@ -21,10 +21,11 @@ def _phrase(text: str) -> str:
 def match(text: str) -> Optional[str]:
     """Returns "clip", "chat", "mode_high" (locked in), "mode_low" (regular) or None."""
     phrase = _phrase(text)
-    if "clip that" in phrase:          # whisper writes "Clip that." / "Clip, that!"
+    if any(p in phrase for p in config.CLIP_PHRASES):   # whisper writes "Clip that." / "Clip, that!"
         return "clip"
     bare = f" {phrase.replace(chr(39), '')} "
-    if any(f" {p.replace(chr(39), '')} " in bare for p in config.CHAT_SUMMARY_PHRASES):
+    has = lambda words: any(f" {w.replace(chr(39), '')} " in bare for w in words)   # noqa: E731
+    if has(config.CHAT_WORDS) and has(config.CHAT_ASKS):
         return "chat"                  # the conversation checks the wake word
     for mode, phrases in config.MODE_PHRASES.items():
         if phrase in phrases:

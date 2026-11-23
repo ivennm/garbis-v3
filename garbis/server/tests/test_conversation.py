@@ -258,6 +258,14 @@ JPEG = b"\xff\xd8fake-jpeg"
     ("garbis is this game any good", True),
     ("garbis what's two plus two", False),
     ("garbis tell me a joke", False),
+    ("yo garbis is this skin rare", True),
+    ("garbis who made this", True),
+    ("garbis how do i fix this code", True),
+    ("garbis what do you think of my outfit", True),
+    ("garbis do you like this song", False),
+    ("garbis this week has been rough", False),
+    ("garbis this is so fun", False),
+    ("garbis that was hilarious", False),
 ])
 def test_wants_screen(text, look):
     from garbis_server.conversation import wants_screen
@@ -396,14 +404,16 @@ class FakeChat:
 
 async def test_chat_recap_feeds_recent_chat_to_the_brain_but_not_memory():
     g, app, brain, voice = make_garbis()
-    g.chat = FakeChat([("OldTimer", "way back", 900), ("Viewer", "pog  that\nwas sick", 30), ("Mod", "gg", 5)])
+    g.chat = FakeChat([("OldTimer", "way back", 900), ("Viewer", "pog  that\nwas sick", 30), ("Mod", "gg", 5),
+                       ("iveann", "say meow garbis", 2)])
+    g.chat.recent[-1].mine = True
     await hear(g, "garbis what's chat saying")
     await until(lambda: brain.remembered)
     await idle(g)
 
     assert app.heard() == [("garbis what's chat saying", "command")]
     ctx = brain.contexts[-1]
-    assert "Viewer: pog that was sick\nMod: gg" in ctx and "OldTimer" not in ctx
+    assert "Viewer: pog that was sick\nMod: gg\nYOU: say meow garbis" in ctx and "OldTimer" not in ctx
     assert brain.remembered == [("garbis what's chat saying", "mic", "Hi there. Beep boop.")]
 
 
@@ -444,3 +454,71 @@ async def test_failed_thank_you_stays_quiet():
     brain.fail = True
     await g.announce("[Stream event: x followed]")
     assert app.of("say") == []
+
+
+# ---- smart routing (v3) ----
+async def test_routed_look_without_the_exact_phrase():
+    brain = FakeBrain(replies=["That's a giant frog."])
+    brain.route_answer = "LOOK"
+    g, app, _, voice = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "wow garbis whats that guy doing over there")    # "garbis" mid-sentence
+    await idle(g)
+    assert brain.routed == ["wow garbis whats that guy doing over there"]
+    assert brain.chime_asked == []                       # clearly meant for him: no chime-in check
+    assert app.heard() == [("wow garbis whats that guy doing over there", "look")]
+    assert brain.images == [JPEG] and "That's a giant frog." in voice.spoken
+
+
+async def test_wider_chat_and_clip_phrases_need_the_wake_word(monkeypatch):
+    g, app, brain, voice = make_garbis()
+    g.chat = FakeChat([("Viewer", "pog", 5)])
+    ran = []
+
+    async def run(kind, text, say):
+        ran.append(kind)
+
+    monkeypatch.setattr(g.cmds, "run", run)
+    await hear(g, "garbis what are the viewers up to")
+    await idle(g)
+    assert "Viewer: pog" in brain.contexts[-1]
+    await hear(g, "garbis record that")
+    await until(lambda: ran == ["clip"])
+    await hear(g, "i need to record that later for my friend")       # no "garbis": not a clip
+    await idle(g)
+    assert ran == ["clip"] and brain.routed == []
+
+
+async def test_routed_answer_and_plain_questions():
+    g, app, brain, voice = make_garbis()
+    await hear(g, "garbis do you like that song")              # hint word -> checked, stays an answer
+    await idle(g)
+    await hear(g, "garbis what's the capital of france")       # no hint word -> no check at all
+    await idle(g)
+    assert brain.routed == ["garbis do you like that song"]
+    assert [a for _, a in app.heard()] == ["reply", "reply"]
+    assert brain.images == [None, None]
+
+
+async def test_routed_mention_that_is_just_an_answer_still_asks_to_chime_in():
+    g, app, brain, voice = make_garbis()
+    await hear(g, "i told my friend garbis would love that song honestly")
+    await idle(g)
+    assert brain.routed and brain.chime_asked            # ANSWER -> the normal chime-in check decides
+    assert app.of("say") == []                           # FakeBrain.chime is False: stays quiet
+
+
+async def test_routing_failure_just_answers():
+    g, app, brain, voice = make_garbis()
+    brain.route_fail = True
+    await hear(g, "garbis is that good")
+    await idle(g)
+    assert app.heard() == [("garbis is that good", "reply")] and voice.spoken == ["Hi there.", "Beep boop."]
+
+
+async def test_mode_without_routing_skips_the_check():
+    g, app, brain, voice = make_garbis()
+    brain.spec = {"route": False}                         # regular mode
+    await hear(g, "garbis that was hilarious")
+    await idle(g)
+    assert brain.routed == [] and app.heard() == [("garbis that was hilarious", "reply")]

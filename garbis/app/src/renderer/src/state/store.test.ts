@@ -29,8 +29,10 @@ group('what the face shows', () => {
     expect(describe({ ...online, muted: true }).status).toBe('Idle (mic muted)')
   })
 
-  it('shows switching brains while a mode loads, except while he says so', () => {
+  it('shows locking in / out while a mode loads, except while he says so', () => {
     expect(describe({ ...online, modeStatus: 'loading' }).view).toBe('switching')
+    expect(describe({ ...online, mode: 'high', modeStatus: 'loading' }).status).toBe('Locking in…')
+    expect(describe({ ...online, mode: 'low', modeStatus: 'loading' }).status).toBe('Locking out…')
     expect(describe({ ...online, modeStatus: 'loading', face: 'speak' }).view).toBe('speak')
   })
 

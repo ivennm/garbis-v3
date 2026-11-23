@@ -121,14 +121,16 @@ const LABELS: Record<FaceState, string> = {
 export function describe(
   s: Pick<
     GarbisState,
-    'conn' | 'connDetail' | 'active' | 'activeDevice' | 'face' | 'source' | 'modeStatus' | 'muted' | 'micError'
+    'conn' | 'connDetail' | 'active' | 'activeDevice' | 'face' | 'source' | 'mode' | 'modeStatus' | 'muted' | 'micError'
   >
 ): { view: FaceView; status: string } {
   if (s.conn === 'refused') return { view: 'offline', status: s.connDetail ?? 'The server refused the connection' }
   if (s.conn === 'connecting') return { view: 'offline', status: 'Connecting…' }
   if (s.conn === 'offline') return { view: 'offline', status: "Can't reach the server, retrying…" }
   if (!s.active) return { view: 'inactive', status: `Active on ${s.activeDevice ?? 'another device'}` }
-  if (s.modeStatus === 'loading' && s.face !== 'speak') return { view: 'switching', status: 'Switching brains…' }
+  // while loading, `mode` is already the one he's switching to (the server sends it first)
+  if (s.modeStatus === 'loading' && s.face !== 'speak')
+    return { view: 'switching', status: s.mode === 'high' ? 'Locking in…' : 'Locking out…' }
   if (s.micError) return { view: s.face, status: s.micError }
   let status = LABELS[s.face]
   if (s.face === 'listen' && s.source) status += ` (${s.source})`
