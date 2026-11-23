@@ -5,10 +5,10 @@ from . import config
 
 
 class Voice:
-    async def synthesize(self, text: str) -> bytes:
-        communicate = edge_tts.Communicate(
-            text=text, voice=config.VOICE, rate=config.VOICE_RATE, pitch=config.VOICE_PITCH
-        )
+    async def synthesize(self, text: str, mode: str = config.DEFAULT_MODE) -> bytes:
+        """`mode` picks the voice (config.VOICES): regular and locked in sound different."""
+        v = config.VOICES.get(mode) or config.VOICES[config.DEFAULT_MODE]
+        communicate = edge_tts.Communicate(text=text, voice=v["voice"], rate=v["rate"], pitch=v["pitch"])
         audio = bytearray()
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":

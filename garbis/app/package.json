@@ -35,5 +35,8 @@
   },
   "allowScripts": {
     "electron-winstaller": false
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12"
   }
 }

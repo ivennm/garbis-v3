@@ -9,8 +9,15 @@ files:
   - out/**
   - package.json
   - resources/** # window + tray icons, loaded at runtime via electron-vite ?asset paths
+# Updates (2026-11-20): the app checks the Garbis server's /updates/ folder (src/main/updater.ts sets the real
+# address from the server URL in settings). This block makes electron-builder write latest.yml /
+# latest-mac.yml, the version files the updater reads; server/tools/pull_release.sh copies them there.
+publish:
+  provider: generic
+  url: http://mc-server:8765/updates/
 mac:
-  target: dmg
+  # zip: the updater's version file (latest-mac.yml) needs it; you install from the .dmg
+  target: [dmg, zip]
   artifactName: Garbis-${version}-${arch}.${ext}
   category: public.app-category.utilities
   # No Apple Developer certificate: ad-hoc sign so it runs on Apple Silicon (an unsigned arm64 app won't
@@ -23,7 +30,7 @@ mac:
     NSAudioCaptureUsageDescription: Garbis can hear guests in desktop audio (calls, streams, games).
 win:
   target: nsis
-  artifactName: Garbis Setup ${version}.${ext}
+  artifactName: Garbis-Setup-${version}.${ext} # no spaces: GitHub renames them, then latest.yml points at nothing
 nsis:
   oneClick: true
   perMachine: false

@@ -6,14 +6,16 @@ FastAPI app and startup order (ARCHITECTURE.md §3.2):
   4. accept apps on /ws
 """
 import asyncio
+import hmac
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, Header, HTTPException, WebSocket
 from fastapi.responses import FileResponse
 
 from . import PROTOCOL_VERSION, __version__, config, store
 from .brain import Brain
+from .announcer import Announcer
 from .commands import Commands
 from .conversation import Garbis
 from .memory import Memory
@@ -21,12 +23,14 @@ from .remote import RemotePlayer, RemoteUI
 from .session import SessionManager
 from .stt import Transcriber
 from .tts import Voice
+from .twitch import ChatReader, Twitch
 
 log = logging.getLogger("garbis")
 
 STATIC = config.SERVER_DIR / "static"
 STATE_FILE = "state.json"
 MEMORY_FILE = "memory.json"
+UPDATES_DIR = "updates"            # app installers + latest*.yml, filled by tools/pull_release.sh
 
 
 class Server:
@@ -36,6 +40,8 @@ class Server:
         self.sessions = SessionManager()
         self.memory = Memory(config.DATA_DIR / MEMORY_FILE, config.MEMORY_SIZE)
         self.brain: Brain | None = None
+        self.twitch = Twitch()
+        self.chat = ChatReader(self.twitch)
         self.garbis: Garbis | None = None
         self._bg: set[asyncio.Task] = set()
         self._reprime_needed = False
@@ -57,11 +63,18 @@ class Server:
 
         self.garbis = Garbis(
             RemoteUI(self.sessions.post), self.brain, Voice(), RemotePlayer(self.sessions.post),
-            self.stt, Commands(), self.sessions.post,
-            on_memory_changed=self._memory_changed, on_mode_changed=self._mode_changed,
+            self.stt, Commands(self.twitch), self.sessions.post,
+            on_memory_changed=self._memory_changed, on_mode_changed=self._mode_changed, chat=self.chat,
         )
         self.sessions.handler = self.garbis
+        self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)
+        self.chat.on_event = self.announcer.push
+        self._spawn(self.announcer.run())
         self._spawn(self.garbis.watchdog())
+        if self.twitch.ready("bot") and self.twitch.ready("broadcaster"):
+            self._spawn(self.chat.run())
+        else:
+            log.warning("Twitch tokens missing -- no chat (run tools/twitch_auth.py bot / broadcaster)")
         self.ready = True                                           # 4. open for apps
         log.info("Garbis server %s ready on %s:%d (%s mode, whisper on %s)",
                  __version__, config.HOST, config.PORT, self.brain.mode, self.stt.device)
@@ -126,12 +139,28 @@ async def health():
         "stt_device": server.stt.device,
         "active_device": active.device_name if active else None,
         "memory_exchanges": server.memory.exchanges,
+        "twitch_chat": server.chat.connected,
+        "chat_messages_5min": len(server.chat.since(300)),
     }
 
 
 @app.get("/test")
 async def test_page():
     return FileResponse(STATIC / "test.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/updates/{name}")
+async def update_file(name: str, authorization: str = Header("")):
+    """App updates (2026-11-20): the apps' updater fetches latest.yml / latest-mac.yml and the installers here.
+    Same token as /ws; only plain file names inside data/updates/ (no folders, no hidden files)."""
+    if config.GARBIS_TOKEN and not hmac.compare_digest(authorization, f"Bearer {config.GARBIS_TOKEN}"):
+        raise HTTPException(401)
+    folder = config.DATA_DIR / UPDATES_DIR
+    path = folder / name
+    if name.startswith(".") or "/" in name or "\\" in name or path.parent != folder or not path.is_file():
+        raise HTTPException(404)
+    no_cache = {"Cache-Control": "no-store"} if name.endswith(".yml") else {}
+    return FileResponse(path, headers=no_cache)
 
 
 @app.websocket("/ws")

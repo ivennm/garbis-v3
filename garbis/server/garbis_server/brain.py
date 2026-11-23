@@ -47,8 +47,10 @@ class Brain:
     def _history(self) -> list[dict]:
         return [{"role": "system", "content": self.spec["system"]}] + [dict(m) for m in self.memory.messages]
 
-    def messages(self, text: str, source: str) -> list[dict]:
-        return self._history() + [{"role": "user", "content": tag(text, source)}]
+    def messages(self, text: str, source: str, context: str = "") -> list[dict]:
+        """`context` (e.g. recent chat) goes in front of this message only; memory keeps just `text`."""
+        reminder = self.spec.get("reminder", "")       # locked in mode's style nudge; never stored in memory
+        return self._history() + [{"role": "user", "content": context + tag(text, source) + reminder}]
 
     async def warmup(self):
         """Loads the current model into video memory (an empty generate)."""
@@ -87,16 +89,17 @@ class Brain:
         )
         return reply["message"]["content"].strip().upper().startswith("YES")
 
-    async def stream_sentences(self, text: str, source: str, image: bytes | None = None) -> AsyncIterator[str]:
+    async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
+                               context: str = "") -> AsyncIterator[str]:
         """With `image` (a JPEG of the screen), the vision model answers instead; call restore() afterwards."""
         # Cancelling the task that iterates this closes the HTTP stream,
         # which makes Ollama stop generating immediately.
         if image is None:
-            model, messages, options = self.model, self.messages(text, source), self._options()
+            model, messages, options = self.model, self.messages(text, source, context), self._options()
         else:
             self.vision_used = True
             # its own short prompt, no memory (see config.VISION_SYSTEM); the reply still goes into memory
-            messages = [{"role": "system", "content": config.VISION_SYSTEM},
+            messages = [{"role": "system", "content": config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM)},
                         {"role": "user", "content": tag(text, source), "images": [base64.b64encode(image).decode()]}]
             model, options = config.VISION_MODEL, dict(config.VISION_OPTIONS)
         stream = await self.client.chat(

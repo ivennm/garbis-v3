@@ -21,6 +21,7 @@ While Garbis is talking:
 import asyncio
 import functools
 import itertools
+import random
 import re
 import logging
 import time
@@ -28,6 +29,8 @@ from typing import Callable, Optional
 
 from . import PROTOCOL_VERSION, __version__, commands, config
 from .vad import SpeechEvent, SpeechSegmenter
+from .speech import in_character
+from .wordfilter import safe_name
 
 log = logging.getLogger("garbis.conversation")
 
@@ -75,6 +78,8 @@ class Turn:
         self.fixed = fixed            # pre-written lines (commands) -> no LLM call
         self.optional = False         # overheard mention: only speaks if should_chime_in() says yes
         self.vision = False           # a question about the screen: answered by the vision model
+        self.context = ""             # extra text for the LLM only (recent chat); not remembered
+        self.event = False            # a stream-event thank-you: no memory, no follow-up window, no error line
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
         self.started_at = time.monotonic()
@@ -87,7 +92,7 @@ class Turn:
 class Garbis:
     def __init__(self, ui, brain, voice, player, stt, cmds, post: Callable[[dict | bytes], None],
                  on_memory_changed: Optional[Callable[[bool], None]] = None,
-                 on_mode_changed: Optional[Callable[[str], None]] = None):
+                 on_mode_changed: Optional[Callable[[str], None]] = None, chat=None):
         self.ui = ui
         self.brain = brain
         self.voice = voice
@@ -97,6 +102,7 @@ class Garbis:
         self.post = post
         self.on_memory_changed = on_memory_changed     # (evicted) -> save + maybe re-prime
         self.on_mode_changed = on_mode_changed         # (mode) -> save state
+        self.chat = chat                               # twitch.ChatReader, or None (no Twitch)
         self.turn: Optional[Turn] = None
         self.followup_until = 0.0
         self.last_turn_end = 0.0
@@ -109,6 +115,7 @@ class Garbis:
         self._screen_requests: dict[int, asyncio.Future] = {}
         self._screen_ids = itertools.count(1)
         self.screen_reason = ""                        # why the app last couldn't send one
+        self._last_lines: dict[str, str] = {}          # "open"/"bridge" -> last look line said
         self._tasks: set[asyncio.Task] = set()
         self.segmenters = {
             "mic": SpeechSegmenter("mic", config.MIC_END_SILENCE_MS, self._on_event),
@@ -257,6 +264,8 @@ class Garbis:
         if kind and kind.startswith("mode_") and ev.source != "mic":
             kind = None                              # guests can't switch modes
         address = addressing(text)
+        if kind == "chat" and not (address == "direct" or time.monotonic() < self.followup_until):
+            kind = None                              # "what's chat saying" without "garbis": not for him
 
         if ev.source == "mic":
             turn = self.turn
@@ -274,7 +283,8 @@ class Garbis:
                     self._heard("mic", text, "merged")
                     merged = f"{turn.text} {text}"
                     await self._cancel_turn()
-                    self._start_turn(merged, "mic", turn.t_heard, t_stt)
+                    # "garbis" ... "can you see my screen?" is a screen question too
+                    self._start_turn(merged, "mic", turn.t_heard, t_stt, vision=wants_screen(merged))
                     return
                 if kind:
                     self._heard("mic", text, "command")
@@ -323,8 +333,31 @@ class Garbis:
     async def _run_command(self, kind: str, text: str):
         if kind.startswith("mode_"):
             await self.set_mode(kind.removeprefix("mode_"))
+        elif kind == "chat":
+            await self._chat_recap(text)
         else:
             await self.cmds.run(kind, text, self.say)
+
+    async def _chat_recap(self, text: str):
+        """ "garbis, what's chat saying?": an LLM turn with recent chat in front of the question (v3)."""
+        if self.chat is None or not self.chat.connected:
+            await self.say([config.CHAT_OFFLINE_LINE])
+            return
+        msgs = self.chat.since(config.CHAT_SUMMARY_WINDOW_S)[-config.CHAT_SUMMARY_MAX_MESSAGES:]
+        if not msgs:
+            await self.say([config.CHAT_QUIET_LINE])
+            return
+        lines = "\n".join(f"{safe_name(m.name)}: {' '.join(m.text.split())}" for m in msgs)
+        hidden = self.chat.hidden_since(config.CHAT_SUMMARY_WINDOW_S)
+        note = config.CHAT_HIDDEN_NOTE.format(count=hidden) if hidden else ""
+        await self._cancel_turn()
+        turn = self._start_turn(text, "mic", context=config.CHAT_SUMMARY_PROMPT.format(chat=lines, hidden=note))
+        await asyncio.wait([turn.task])
+
+    async def announce(self, prompt: str):
+        """A stream-event thank-you (announcer.py). Waits until he's done saying it."""
+        turn = self._start_turn(prompt, "mic", event=True)
+        await asyncio.wait([turn.task])
 
     # =========================================================
     # Modes (ARCHITECTURE.md §8)
@@ -344,7 +377,7 @@ class Garbis:
         self._post_mode()
         log.info("switching mode %s -> %s", old, mode)
         try:
-            await asyncio.gather(self.say([config.SWITCHING_LINE]), self.brain.switch_mode(mode))
+            await asyncio.gather(self.say([config.SWITCHING_LINES[mode]]), self.brain.switch_mode(mode))
         except Exception as e:
             log.warning("mode switch to %s failed: %s", mode, e)
             self.brain.mode = old
@@ -360,13 +393,15 @@ class Garbis:
     # =========================================================
     def _start_turn(self, text: Optional[str], source: str, t_heard: float = 0.0,
                     t_stt: float = 0.0, fixed: Optional[list[str]] = None, optional: bool = False,
-                    vision: bool = False) -> Turn:
+                    vision: bool = False, context: str = "", event: bool = False) -> Turn:
         prev = self.turn
         if prev and prev.task and not prev.task.done():
             prev.task.cancel()                    # two phrases raced -- newest wins
         turn = Turn(next(self._turn_ids), text, source, fixed)
         turn.optional = optional
         turn.vision = vision
+        turn.context = context
+        turn.event = event
         if t_heard:
             turn.t_heard, turn.t_stt = t_heard, t_stt
         self.turn = turn
@@ -399,17 +434,29 @@ class Garbis:
                 for line in turn.fixed:
                     await sentences.put(line)
             elif turn.vision:
-                await sentences.put(config.LOOK_LINE)          # plays while the vision model loads
+                await sentences.put(self._pick("open", config.LOOK_LINES))   # plays while the vision model loads
+                bridge_at = time.monotonic() + config.LOOK_BRIDGE_AFTER_S
                 shot = await self.get_screenshot()
                 if shot is None:
                     await sentences.put(self._cant_see_line())
                 else:
-                    async for s in self.brain.stream_sentences(turn.text, turn.source, image=shot):
-                        if not turn.t_first_text:
-                            turn.t_first_text = time.monotonic()
+                    answer = aiter(self.brain.stream_sentences(turn.text, turn.source, image=shot))
+                    first = asyncio.ensure_future(anext(answer, _DONE))
+                    try:
+                        # still nothing a few seconds after the opener: "hmm, this appears to be..."
+                        await asyncio.wait({first}, timeout=max(0.0, bridge_at - time.monotonic()))
+                        if not first.done():
+                            await sentences.put(self._pick("bridge", config.LOOK_BRIDGES))
+                        s = await first
+                    finally:
+                        first.cancel()
+                    if s is not _DONE:
+                        turn.t_first_text = time.monotonic()
                         await sentences.put(s)
+                        async for s in answer:
+                            await sentences.put(s)
             else:
-                async for s in self.brain.stream_sentences(turn.text, turn.source):
+                async for s in self.brain.stream_sentences(turn.text, turn.source, context=turn.context):
                     if not turn.t_first_text:
                         turn.t_first_text = time.monotonic()
                     await sentences.put(s)
@@ -417,8 +464,11 @@ class Garbis:
 
         async def synthesize():
             while (s := await sentences.get()) is not _DONE:
+                s = in_character(s, self.brain.mode)          # locked in: no beeps, "sir"
+                if not s:
+                    continue
                 try:
-                    audio = await self.voice.synthesize(s)
+                    audio = await self.voice.synthesize(s, self.brain.mode)
                 except Exception as e:
                     log.warning("TTS error: %s", e)
                     continue
@@ -452,10 +502,10 @@ class Garbis:
         except Exception as e:
             log.warning("turn error: %r", e)
             self.player.stop(turn.id)
-            if not turn.spoken:
+            if not turn.spoken and not turn.event:      # a missed thank-you isn't worth an error line
                 await self._speak_error()
         finally:
-            if turn.fixed is None and turn.text:
+            if turn.fixed is None and turn.text and not turn.event:
                 said = " ".join(turn.spoken)
                 if interrupted and said:
                     said += " ... [you got interrupted here]"
@@ -468,9 +518,17 @@ class Garbis:
             if self.turn is turn:
                 self.turn = None
                 self.last_turn_end = time.monotonic()
-                if turn.spoken:                   # no follow-up window if he never said anything
+                if turn.spoken and not turn.event:   # no follow-up window if he never said anything (or thanked chat)
                     self.followup_until = self.last_turn_end + config.FOLLOWUP_SECONDS
                 self.ui.set_state("idle")
+
+    def _pick(self, kind: str, lines: dict) -> str:
+        """A random line for the current mode, not the one he said last time."""
+        options = lines.get(self.brain.mode) or lines[config.DEFAULT_MODE]
+        last = self._last_lines.get(kind)
+        line = random.choice([o for o in options if o != last] or options)
+        self._last_lines[kind] = line
+        return line
 
     def _cant_see_line(self) -> str:
         reason = self.screen_reason.lower()
@@ -532,9 +590,10 @@ class Garbis:
 
     async def _speak_error(self):
         try:
-            audio = await self.voice.synthesize("My brain server isn't answering, beep boop.")
+            line = in_character("My brain server isn't answering, beep boop.", self.brain.mode)
+            audio = await self.voice.synthesize(line, self.brain.mode)
             turn_id = next(self._turn_ids)
-            self.player.enqueue(turn_id, 0, "My brain server isn't answering, beep boop.", audio)
+            self.player.enqueue(turn_id, 0, line, audio)
             await self.player.finish(turn_id)
         except Exception:
             pass

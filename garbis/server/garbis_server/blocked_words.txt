@@ -1,0 +1,100 @@
+# Words and phrases Garbis must never repeat out loud (see wordfilter.py for the matching rules).
+# Chat messages containing any of these are left out of "what's chat saying", and viewer names that
+# contain them are said as "someone".
+#
+# Add your own in garbis/server/data/blocked_words.txt (same format) so updates don't overwrite them.
+#
+#   word      whole word        word*     word + anything after it
+#   *word*    anywhere, even inside usernames        two words   that exact phrase
+
+# ---- slurs ----
+*nigg*
+*nigga*
+*faggot*
+fag
+fags
+*retard*
+*tranny*
+trannies
+kike*
+chink*
+spic
+spics
+wetback*
+beaner*
+coon
+coons
+gook*
+dyke*
+paki
+pakis
+raghead*
+towelhead*
+*shemale*
+
+# ---- hate ----
+nazi*
+hitler
+heil
+sieg heil
+1488
+white power
+gas the
+
+# ---- self-harm / threats ----
+kys
+kill yourself
+kill urself
+kill ur self
+go die
+hang yourself
+neck yourself
+end yourself
+i hope you die
+hope u die
+
+# ---- insults aimed at someone ----
+trash
+garbage
+idiot*
+stupid
+moron*
+loser*
+ugly
+dumbass*
+dumb
+pathetic
+clown
+stfu
+fuck you
+fuck u
+fuk you
+screw you
+you suck
+u suck
+streamer sucks
+i hate you
+cunt*
+bitch*
+whore*
+slut*
+twat*
+dickhead*
+asshole*
+wanker*
+
+# ---- sexual ----
+porn*
+nude
+nudes
+onlyfans
+dick
+dicks
+cock
+cocks
+pussy
+penis
+boobs
+tits
+sexy
+horny

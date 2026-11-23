@@ -86,12 +86,13 @@ def test_is_stop(text, stop):
 
 @pytest.mark.parametrize("text, kind", [
     ("garbis clip that", "clip"),
-    ("garbis, think hard.", "mode_high"),
-    ("garbis high mode", "mode_high"),
-    ("garbis chill", "mode_low"),
-    ("garbis low mode!", "mode_low"),
-    ("garbis how do i chill out", None),          # whole phrase must match
-    ("think hard", None),                          # wake word required
+    ("Garbis, lock in.", "mode_high"),
+    ("garbis locked in", "mode_high"),
+    ("Garbis, lock out!", "mode_low"),
+    ("garbis regular mode", "mode_low"),
+    ("garbis how do i lock in on this boss", None),   # whole phrase must match
+    ("lock in", None),                                # wake word required
+    ("garbis think hard", None),                      # old phrase is gone
 ])
 def test_command_match(text, kind):
     assert commands.match(text) == kind
@@ -100,3 +101,20 @@ def test_command_match(text, kind):
 def test_guest_tag():
     assert tag("garbis hi", "desktop") == "[guest] garbis hi"
     assert tag("garbis hi", "mic") == "garbis hi"
+
+
+@pytest.mark.parametrize("text, out", [
+    ("Clip failed, sorry beep boop.", "Clip failed, sorry."),
+    ("Beep boop, almost got it...", "Almost got it..."),
+    ("Chat's been quiet, nobody said anything in the last few minutes. Beep.",
+     "Chat's been quiet, nobody said anything in the last few minutes."),
+    ("Hello Supreme Master Leader Sama, beep boop, ready!", "Hello sir, ready!"),
+    ("The answer is 4, beep beep boop!", "The answer is 4!"),
+    ("Wow, beep-boop, that was close.", "Wow, that was close."),
+    ("I like beeping noises", "I like beeping noises"),
+    ("Beep!", ""),
+])
+def test_locked_in_mode_drops_beeps_and_says_sir(text, out):
+    from garbis_server.speech import in_character
+    assert in_character(text, "high") == out
+    assert in_character(text, "low") == text

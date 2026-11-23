@@ -17,6 +17,8 @@ export interface TrayHandlers {
   action(action: TrayAction): void
   startInTray(): boolean
   setStartInTray(on: boolean): void
+  /** "Restart to update" / "Download Garbis 0.2.0", or null when there's no update. */
+  updateItem(): { label: string; enabled: boolean; click(): void } | null
   quit(): void
 }
 
@@ -56,6 +58,11 @@ export class GarbisTray {
 
   update(state: TrayState): void {
     this.state = state
+    this.render()
+  }
+
+  /** Redraws the menu (an update became available, ...). */
+  refresh(): void {
     this.render()
   }
 
@@ -132,6 +139,8 @@ export class GarbisTray {
       },
       { label: 'Quit Garbis', click: () => h.quit() }
     ]
+    const update = h.updateItem()
+    if (update) items.splice(1, 0, { label: update.label, enabled: update.enabled, click: () => update.click() })
     this.tray.setContextMenu(Menu.buildFromTemplate(items))
   }
 }

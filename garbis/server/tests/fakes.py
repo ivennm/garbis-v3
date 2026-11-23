@@ -76,10 +76,12 @@ class FakeBrain:
         self.chime = False                            # answer to should_chime_in()
         self.chime_asked: list[str] = []
         self.images: list[bytes | None] = []          # image passed to each stream_sentences call
+        self.contexts: list[str] = []                 # context passed to each stream_sentences call
         self.restored = 0
 
-    async def stream_sentences(self, text, source, image=None):
+    async def stream_sentences(self, text, source, image=None, context=""):
         self.images.append(image)
+        self.contexts.append(context)
         if self.fail:
             raise ConnectionError("ollama down")
         for s in self.replies:
@@ -110,9 +112,11 @@ class FakeBrain:
 class FakeVoice:
     def __init__(self):
         self.spoken: list[str] = []
+        self.modes: list[str] = []          # mode passed with each sentence (picks the voice)
 
-    async def synthesize(self, text):
+    async def synthesize(self, text, mode="low"):
         self.spoken.append(text)
+        self.modes.append(mode)
         return FAKE_MP3
 
 

@@ -8,6 +8,9 @@
 # by any logged-in GitHub user on a public repo).
 #
 # The tag sets the app version (v0.2.0 -> 0.2.0), so installer names match the release.
+#
+# Then, on the server, `garbis/server/tools/pull_release.sh v0.2.0` copies the draft's files to the server's
+# /updates/ folder and the installed apps update themselves (Windows) or offer the new .dmg (Mac).
 
 name: Build installers
 
@@ -50,11 +53,11 @@ jobs:
           - name: Mac
             os: macos-latest # Apple Silicon runner -> arm64 .dmg
             target: --mac
-            files: dist/*.dmg
+            files: dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
           - name: Windows
             os: windows-latest
             target: --win
-            files: dist/*.exe
+            files: dist/*.exe dist/*.blockmap dist/latest.yml
     runs-on: ${{ matrix.os }}
     defaults:
       run:

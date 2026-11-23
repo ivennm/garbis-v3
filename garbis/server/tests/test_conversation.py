@@ -143,23 +143,24 @@ async def test_device_change_cancels_the_turn():
 
 async def test_mode_switch_by_voice():
     g, app, brain, voice = make_garbis()
-    await hear(g, "garbis think hard")
+    await hear(g, "garbis lock in")
     await until(lambda: g.mode_status == "ready" and brain.switched)
     await idle(g)
 
-    assert app.heard() == [("garbis think hard", "command")]
+    assert app.heard() == [("garbis lock in", "command")]
     assert brain.switched == ["high"]
     assert [(m["mode"], m["status"]) for m in app.of("mode")] == [("high", "loading"), ("high", "ready")]
-    assert config.SWITCHING_LINE in voice.spoken
+    assert config.SWITCHING_LINES["high"] in voice.spoken
+    assert voice.modes[voice.spoken.index(config.SWITCHING_LINES["high"])] == "high"   # already the new voice
     assert brain.remembered == []                      # fixed lines aren't memory
 
 
 async def test_guests_cannot_switch_modes():
     g, app, brain, _ = make_garbis()
-    await hear(g, "garbis think hard", "desktop")
+    await hear(g, "garbis lock in", "desktop")
     await idle(g)
     assert brain.switched == []
-    assert app.heard() == [("garbis think hard", "reply")]   # treated as a normal guest question
+    assert app.heard() == [("garbis lock in", "reply")]   # treated as a normal guest question
 
 
 async def test_brain_down_says_so():
@@ -274,9 +275,57 @@ async def test_screen_question_looks_and_restores():
     assert app.heard() == [("garbis what am i looking at", "look")]
     assert app.of("capture_screen")
     assert brain.images == [JPEG]
-    assert voice.spoken[0] == config.LOOK_LINE                       # covers the model swap
-    assert [s["text"] for s in app.of("say")] == [config.LOOK_LINE, "That's Hollow Knight on Steam, beep!"]
-    assert brain.remembered[0][2] == f"{config.LOOK_LINE} That's Hollow Knight on Steam, beep!"
+    opener = voice.spoken[0]
+    assert opener in config.LOOK_LINES["low"]                        # covers the model swap
+    assert [s["text"] for s in app.of("say")] == [opener, "That's Hollow Knight on Steam, beep!"]  # fast: no bridge
+    assert brain.remembered[0][2] == f"{opener} That's Hollow Knight on Steam, beep!"
+
+
+async def test_wake_word_then_screen_question_still_looks():
+    # 2026-11-20 on Windows: "garbis." then "can you see my screen?" was merged and answered without looking
+    brain = FakeBrain(replies=["Hm?", "A code editor, beep!"])
+    brain.gate = asyncio.Event()
+    g, app, _, _ = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "garbis")
+    await until(lambda: g.turn is not None)
+    await hear(g, "can you see my screen")
+    brain.gate.set()
+    await idle(g)
+    assert ("can you see my screen", "merged") in app.heard()
+    assert brain.images[-1] == JPEG                                  # the merged question looked
+
+
+async def test_high_mode_looks_with_its_own_lines():
+    brain = FakeBrain(replies=["A spreadsheet."])
+    brain.mode = "high"
+    g, app, _, voice = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "garbis what am i looking at")
+    await idle(g)
+    assert voice.spoken[0] in config.LOOK_LINES["high"]
+
+
+async def test_slow_look_adds_a_bridge_line(monkeypatch):
+    monkeypatch.setattr(config, "LOOK_BRIDGE_AFTER_S", 0.05)
+    brain = FakeBrain(replies=["Hollow Knight, beep!"])
+    brain.gate = asyncio.Event()                                     # the vision model is still loading
+    g, app, _, voice = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "garbis what am i looking at")
+    await until(lambda: len(voice.spoken) == 2)
+    brain.gate.set()
+    await idle(g)
+    opener, bridge, answer = voice.spoken
+    assert opener in config.LOOK_LINES["low"] and bridge in config.LOOK_BRIDGES["low"]
+    assert answer == "Hollow Knight, beep!"
+
+
+async def test_look_lines_dont_repeat():
+    g, app, brain, voice = make_garbis()
+    lines = [g._pick("open", config.LOOK_LINES) for _ in range(20)]
+    assert all(a != b for a, b in zip(lines, lines[1:]))
+    assert set(lines) <= set(config.LOOK_LINES["low"])
 
 
 async def test_screen_question_without_a_screenshot_says_so(monkeypatch):
@@ -287,7 +336,7 @@ async def test_screen_question_without_a_screenshot_says_so(monkeypatch):
     await hear(g, "hey garbis, can you see my screen?")
     await idle(g)
     assert brain.images == []                                        # never asked the model
-    assert voice.spoken == [config.LOOK_LINE, config.CANT_SEE_LINE]
+    assert voice.spoken[0] in config.LOOK_LINES["low"] and voice.spoken[1:] == [config.CANT_SEE_LINE]
 
 
 async def test_latest_regular_screenshot_is_used_if_no_fresh_one(monkeypatch):
@@ -327,4 +376,71 @@ async def test_cant_see_line_matches_the_reason(monkeypatch, reason, line):
     await hear(g, "garbis can you see my screen")
     await idle(g)
     await task
-    assert voice.spoken == [config.LOOK_LINE, getattr(config, line)]
+    assert voice.spoken[0] in config.LOOK_LINES["low"] and voice.spoken[1:] == [getattr(config, line)]
+
+
+# ---- "garbis, what's chat saying?" (v3) ----
+class FakeChat:
+    def __init__(self, msgs=(), connected=True):
+        from garbis_server.twitch import ChatMessage
+        now = time.time()
+        self.recent = [ChatMessage("1", n.lower(), n, t, now - age) for n, t, age in msgs]
+        self.connected = connected
+
+    def since(self, seconds):
+        return [m for m in self.recent if m.at >= time.time() - seconds]
+
+    def hidden_since(self, seconds):
+        return 0
+
+
+async def test_chat_recap_feeds_recent_chat_to_the_brain_but_not_memory():
+    g, app, brain, voice = make_garbis()
+    g.chat = FakeChat([("OldTimer", "way back", 900), ("Viewer", "pog  that\nwas sick", 30), ("Mod", "gg", 5)])
+    await hear(g, "garbis what's chat saying")
+    await until(lambda: brain.remembered)
+    await idle(g)
+
+    assert app.heard() == [("garbis what's chat saying", "command")]
+    ctx = brain.contexts[-1]
+    assert "Viewer: pog that was sick\nMod: gg" in ctx and "OldTimer" not in ctx
+    assert brain.remembered == [("garbis what's chat saying", "mic", "Hi there. Beep boop.")]
+
+
+async def test_chat_recap_when_chat_is_quiet_or_offline():
+    g, app, brain, voice = make_garbis()
+    g.chat = FakeChat([])
+    await hear(g, "garbis whats chat saying")
+    await until(lambda: app.of("turn_end"))
+    assert [s["text"] for s in app.of("say")] == [config.CHAT_QUIET_LINE]
+
+    g.chat = FakeChat([("Viewer", "hi", 5)], connected=False)
+    await hear(g, "garbis, read chat")
+    await until(lambda: len(app.of("turn_end")) == 2)
+    assert [s["text"] for s in app.of("say")][-1] == config.CHAT_OFFLINE_LINE
+    assert brain.contexts == [] and brain.remembered == []
+
+
+async def test_chat_recap_needs_the_wake_word():
+    g, app, brain, voice = make_garbis()
+    g.chat = FakeChat([("Viewer", "hi", 5)])
+    await hear(g, "i wonder what's chat saying about this boss fight")
+    await idle(g)
+    assert app.heard() == [("i wonder what's chat saying about this boss fight", "ignored")]
+
+
+async def test_event_thank_you_is_not_remembered_and_opens_no_followup():
+    g, app, brain, voice = make_garbis()
+    await g.announce("[Stream event: cozyfern just followed]")
+    assert [s["text"] for s in app.of("say")] == ["Hi there.", "Beep boop."]
+    assert brain.remembered == [] and g.followup_until == 0.0
+    await hear(g, "so anyway that boss was hard")
+    await idle(g)
+    assert app.heard()[-1] == ("so anyway that boss was hard", "ignored")
+
+
+async def test_failed_thank_you_stays_quiet():
+    g, app, brain, voice = make_garbis()
+    brain.fail = True
+    await g.announce("[Stream event: x followed]")
+    assert app.of("say") == []

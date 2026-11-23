@@ -9,6 +9,8 @@ speakable(): v2's emoji/markdown strip plus v3's spoken symbols, because models 
 """
 import re
 
+from . import config
+
 _SENTENCE_END = re.compile(r"[.!?…]+[\"')\]]*\s+")
 _CLAUSE_END = re.compile(r"[,;:—–]\s+")
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]+")
@@ -97,3 +99,33 @@ class SentenceSplitter:
         piece = speakable(self.buf)
         self.buf = ""
         return [piece] if has_words(piece) else []
+
+
+_BEEPS = re.compile(r"(?i)[\s,]*\b(?:beep|boop|bleep|bloop)(?:[\s,-]+(?:beep|boop|bleep|bloop))*s?\b[\s,]*")
+_OWNER = None
+
+
+def in_character(text: str, mode: str) -> str:
+    """Locked in mode: no "beep boop" and "sir" instead of the long title, whatever the model or a fixed
+    line said (v3, 2026-11-22). Regular mode is unchanged. Can return "" (the sentence was only beeps)."""
+    if mode != "high":
+        return text
+    global _OWNER
+    if _OWNER is None:
+        _OWNER = re.compile(r"(?i)\b" + r"\s+".join(map(re.escape, config.OWNER_NAME.split())) + r"\b")
+    text = _OWNER.sub("sir", text)
+
+    def cut(m: re.Match) -> str:
+        before, after = m.string[:m.start()], m.string[m.end():]
+        if not before.strip() or not after.strip() or after.lstrip()[:1] in ".!?…":
+            return ""                    # start/end of the sentence, or right before its punctuation
+        return ", " if "," in m.group(0) else " "
+
+    text = _BEEPS.sub(cut, text).strip()
+    text = re.sub(r"\s+([,.!?…])", r"\1", text)
+    text = re.sub(r"^[,.!?…\s]+", "", text)
+    text = re.sub(r",\s*([.!?…])", r"\1", text)
+    text = re.sub(r"(?<![.])([.!?])\.(?![.])", r"\1", text)    # "minutes. Beep." -> "minutes." (keeps "...")
+    if text and text[0].islower():
+        text = text[0].upper() + text[1:]
+    return "" if not re.search(r"\w", text) else text

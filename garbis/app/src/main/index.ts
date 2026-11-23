@@ -15,6 +15,7 @@ import { setupDesktopAudio } from './desktopAudio'
 import { captureMainScreen } from './screenCapture'
 import { loadSettings, saveSettings } from './settings'
 import { GarbisTray } from './tray'
+import { downloadMacUpdate, installUpdateNow, setupUpdates, updateStatus } from './updater'
 
 const BG = '#1e1e2f'
 const LAYOUTS: Record<Layout, { width: number; height: number; minWidth: number; minHeight: number }> = {
@@ -211,8 +212,16 @@ if (!app.requestSingleInstanceLock()) {
         saveSettings({ startInTray: on })
         win?.webContents.send('settings:changed')
       },
+      updateItem: () => {
+        const u = updateStatus()
+        if (u.state === 'ready') return { label: `Restart to update to ${u.version}`, enabled: true, click: installUpdateNow }
+        if (u.state === 'available') return { label: `Download Garbis ${u.version}`, enabled: true, click: () => void downloadMacUpdate() }
+        if (u.state === 'downloading') return { label: `Downloading Garbis ${u.version}…`, enabled: false, click: () => {} }
+        return null
+      },
       quit: () => app.quit()
     })
+    setupUpdates(() => tray?.refresh())
     app.on('activate', () => showWindow()) // macOS: dock icon click
   })
 

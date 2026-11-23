@@ -7,8 +7,11 @@ import re
 from typing import Optional
 
 from . import config
+from .twitch import Twitch
 
 log = logging.getLogger(__name__)
+
+CLIP_WAIT_S = (3, 3, 4, 5, 5)     # clips take a few seconds to exist; check this often before linking
 
 
 def _phrase(text: str) -> str:
@@ -16,10 +19,13 @@ def _phrase(text: str) -> str:
 
 
 def match(text: str) -> Optional[str]:
-    """Returns "clip", "mode_high", "mode_low" or None."""
-    if "clip that" in text:
-        return "clip"
+    """Returns "clip", "chat", "mode_high" (locked in), "mode_low" (regular) or None."""
     phrase = _phrase(text)
+    if "clip that" in phrase:          # whisper writes "Clip that." / "Clip, that!"
+        return "clip"
+    bare = f" {phrase.replace(chr(39), '')} "
+    if any(f" {p.replace(chr(39), '')} " in bare for p in config.CHAT_SUMMARY_PHRASES):
+        return "chat"                  # the conversation checks the wake word
     for mode, phrases in config.MODE_PHRASES.items():
         if phrase in phrases:
             return f"mode_{mode}"
@@ -27,33 +33,43 @@ def match(text: str) -> Optional[str]:
 
 
 class Commands:
+    def __init__(self, twitch: Optional[Twitch] = None):
+        self.twitch = twitch or Twitch()
+        self._tasks: set[asyncio.Task] = set()
+
     async def run(self, kind: str, text: str, say):
         """`say(lines)` speaks fixed lines and waits until they finish (or get interrupted)."""
         if kind == "clip":
             await say(["Clipping!"])
-            ok = await asyncio.to_thread(self._make_twitch_clip)
-            await say(["Clip made!" if ok else "Clip failed, sorry beep boop."])
+            clip_id = await asyncio.to_thread(self._make_twitch_clip)
+            await say(["Clip made!" if clip_id else "Clip failed, sorry beep boop."])
+            if clip_id:
+                task = asyncio.ensure_future(self._post_clip_link(clip_id))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
 
-    def _make_twitch_clip(self) -> bool:
-        import requests
-        if not (config.TWITCH_CLIENT_ID and config.TWITCH_USER_TOKEN and config.TWITCH_BROADCASTER_ID):
-            log.warning("clip: Twitch settings missing from server/.env")
-            return False
+    def _make_twitch_clip(self) -> Optional[str]:
+        if not self.twitch.ready("broadcaster"):
+            log.warning("clip: no broadcaster token -- run tools/twitch_auth.py broadcaster")
+            return None
         try:
-            r = requests.post(
-                "https://api.twitch.tv/helix/clips",
-                headers={
-                    "Client-ID": config.TWITCH_CLIENT_ID,
-                    "Authorization": f"Bearer {config.TWITCH_USER_TOKEN}",
-                },
-                params={"broadcaster_id": config.TWITCH_BROADCASTER_ID},
-                timeout=10,
-            )
-            data = r.json()
-            if data.get("data"):
-                log.info("clip created: https://clips.twitch.tv/%s", data["data"][0]["id"])
-                return True
-            log.warning("clip failed: %s", data)
+            clip_id = self.twitch.create_clip()
+            log.info("clip created: https://clips.twitch.tv/%s", clip_id)
+            return clip_id
         except Exception as e:
             log.warning("clip error: %s", e)
-        return False
+            return None
+
+    async def _post_clip_link(self, clip_id: str, waits=CLIP_WAIT_S):
+        """Links the clip in chat once Twitch has finished making it (a dead link is worse than none)."""
+        if not self.twitch.ready("bot"):
+            return
+        try:
+            for wait in waits:
+                await asyncio.sleep(wait)
+                if await asyncio.to_thread(self.twitch.clip_exists, clip_id):
+                    await asyncio.to_thread(self.twitch.send_chat, f"Clipped! https://clips.twitch.tv/{clip_id}")
+                    return
+            log.warning("clip %s never showed up, not linking it", clip_id)
+        except Exception as e:
+            log.warning("clip link error: %s", e)

@@ -43,6 +43,16 @@ Wait about 10 minutes (Actions tab), then open **Releases**, find the draft "Gar
 - Mac: the first launch of a downloaded, un-notarized app is blocked. Go to System Settings → Privacy & Security → **Open Anyway**. If macOS says the app is "damaged", run `xattr -dr com.apple.quarantine /Applications/Garbis.app`.
 - Windows: SmartScreen → More info → **Run anyway**.
 
+**Updates (from 0.1.2 on).** Once an app with the updater is installed, new versions come from the Garbis server, not GitHub:
+```bash
+git tag v0.1.3 && git push origin v0.1.3        # wait for the GitHub build to finish, then on mc-server:
+garbis/server/tools/pull_release.sh v0.1.3       # once: sudo apt install gh && gh auth login
+```
+- **Windows** checks 30 s after launch and every 4 h, downloads quietly, and installs when Garbis quits. Tray → **Restart to update** does it now.
+- **Mac** shows a "Garbis update" notice (and a tray item). Click it: the `.dmg` downloads and opens, then drag Garbis to Applications and reopen it. It can't install by itself without a paid Apple Developer ID.
+- The files live in `garbis/server/data/updates/`, served at `http://mc-server:8765/updates/` with the same token as the app (Tailscale only).
+- Server-only changes (brain, voice, hearing, vision) never need an app update: `sudo systemctl restart garbis`.
+
 **Or build it yourself** on each machine:
 
 You need Node 26 LTS (nodejs.org) on the machine. From a checkout of the repo:
@@ -50,7 +60,7 @@ You need Node 26 LTS (nodejs.org) on the machine. From a checkout of the repo:
 | | Mac | Windows |
 |---|---|---|
 | Build | `cd garbis-v3/garbis/app && npm install && npm run dist:mac` | `cd garbis-v3\garbis\app && npm install && npm run dist:win` |
-| Result | `garbis/app/dist/Garbis-0.1.0-arm64.dmg` (Apple Silicon; `-x64` on Intel): open it, drag Garbis to Applications | `garbis\app\dist\Garbis Setup 0.1.0.exe`: run it |
+| Result | `garbis/app/dist/Garbis-0.1.0-arm64.dmg` (Apple Silicon; `-x64` on Intel): open it, drag Garbis to Applications | `garbis\app\dist\Garbis-Setup-0.1.0.exe`: run it |
 | First launch | Built locally, so no download warning. If macOS still blocks it: right-click → Open | SmartScreen may warn ("unknown publisher"): More info → Run anyway |
 
 The Mac build is ad-hoc signed (no Apple certificate), so macOS may ask for the mic and system-audio permissions again after a rebuild.
