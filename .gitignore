@@ -1,5 +1,6 @@
 # local planning notes (kept out of the repo; ARCHITECTURE.md and README.md are committed)
 /APP_PLAN.md
+/COMMANDS.md
 
 # secrets
 .env

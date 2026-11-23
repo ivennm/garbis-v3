@@ -29,6 +29,9 @@ export type ScreenCapture = { ok: true; jpeg: Uint8Array } | { ok: false; reason
 /** Window layouts: the face alone, the face + transcript, or settings. */
 export type Layout = 'face' | 'transcript' | 'settings'
 
+/** What each mode is called on screen (the protocol still says 'low' / 'high'). */
+export const MODE_LABEL = { low: 'Regular', high: 'Locked in' } as const
+
 /** What the tray menu shows; the renderer pushes it whenever it changes. */
 export interface TrayState {
   status: string // e.g. "Idle", "Can't reach the server, retrying…"
@@ -50,6 +53,17 @@ export type TrayAction =
   | 'toggle-screen'
   | 'toggle-transcript'
 
+/** Where the app's own update stands (main/updater.ts), shown in settings and the tray. */
+export type UpdateStatus =
+  | { state: 'unsupported' } // dev run or Linux: no updates
+  | { state: 'none' } // nothing checked yet
+  | { state: 'checking' }
+  | { state: 'up-to-date'; checkedAt: number }
+  | { state: 'downloading'; version: string; percent?: number }
+  | { state: 'ready'; version: string } // Windows: downloaded, installs on restart
+  | { state: 'available'; version: string; file: string } // macOS: a .dmg to download
+  | { state: 'error'; message: string }
+
 /** The preload API, exposed on `window.garbis` (ARCHITECTURE.md §4.2). */
 export interface GarbisBridge {
   appInfo(): Promise<AppInfo>
@@ -64,4 +78,10 @@ export interface GarbisBridge {
   onTrayAction(handler: (action: TrayAction) => void): () => void
   /** Settings were changed outside the renderer (the tray's "Start in the tray"). */
   onSettingsChanged(handler: () => void): () => void
+  updateStatus(): Promise<UpdateStatus>
+  /** Look for a new version now (Windows then downloads it by itself). */
+  checkForUpdates(): Promise<void>
+  /** Windows: restart into the downloaded version. macOS: download the .dmg and open it. */
+  installUpdate(): Promise<void>
+  onUpdateStatus(handler: (status: UpdateStatus) => void): () => void
 }

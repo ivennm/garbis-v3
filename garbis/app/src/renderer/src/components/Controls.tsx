@@ -1,4 +1,6 @@
-/** Small corner controls that don't change v2's look: connection dot, LOW/HIGH, mute, desktop audio, transcript, settings. */
+/** Small corner controls that don't change v2's look: connection dot, REGULAR/LOCKED IN mode, mute, desktop audio, transcript, settings. */
+import { useEffect, useState } from 'react'
+import { MODE_LABEL } from '../../../shared/types'
 import { controller } from '../controller'
 import { useGarbis } from '../state/store'
 
@@ -76,6 +78,11 @@ export default function Controls() {
   const screenLive = useGarbis((s) => s.screenLive)
   const screenError = useGarbis((s) => s.screenError)
 
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    void window.garbis.appInfo().then((i) => setVersion(i.version))
+  }, [])
+
   const canSwitch = conn === 'online' && active && modeStatus === 'ready'
   const other = mode === 'low' ? 'high' : 'low'
 
@@ -86,10 +93,19 @@ export default function Controls() {
         className={`badge badge-${mode}`}
         disabled={!canSwitch}
         onClick={() => controller.setMode(other)}
-        title={modeStatus === 'loading' ? `Loading ${model}…` : `${model} · click for ${other} mode`}
+        title={
+          modeStatus === 'loading'
+            ? `Loading ${model}…`
+            : `${model} · click for ${MODE_LABEL[other].toLowerCase()} mode`
+        }
       >
-        {mode.toUpperCase()}
+        {MODE_LABEL[mode].toUpperCase()}
       </button>
+      {version && (
+        <span className="version" title={`Garbis app version ${version}`}>
+          v{version}
+        </span>
+      )}
       <button
         className={`icon ${muted ? 'icon-on' : ''}`}
         onClick={() => controller.toggleMute()}

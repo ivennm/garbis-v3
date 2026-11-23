@@ -12,10 +12,11 @@ import { app, BrowserWindow, ipcMain, nativeImage, session, shell, systemPrefere
 import appIcon from '../../resources/icon.png?asset'
 import type { AppInfo, Layout, Settings, TrayAction, TrayState } from '../shared/types'
 import { setupDesktopAudio } from './desktopAudio'
+import { applyAlwaysOnTop } from './onTop'
 import { captureMainScreen } from './screenCapture'
 import { loadSettings, saveSettings } from './settings'
 import { GarbisTray } from './tray'
-import { downloadMacUpdate, installUpdateNow, setupUpdates, updateStatus } from './updater'
+import { checkNow, downloadMacUpdate, installUpdate, installUpdateNow, setupUpdates, updateStatus } from './updater'
 
 const BG = '#1e1e2f'
 const LAYOUTS: Record<Layout, { width: number; height: number; minWidth: number; minHeight: number }> = {
@@ -43,7 +44,6 @@ function createWindow(): BrowserWindow {
     backgroundColor: BG,
     show: false,
     autoHideMenuBar: true,
-    alwaysOnTop: loadSettings().alwaysOnTop,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -55,6 +55,8 @@ function createWindow(): BrowserWindow {
       autoplayPolicy: 'no-user-gesture-required'
     }
   })
+
+  applyAlwaysOnTop(w, loadSettings().alwaysOnTop)
 
   w.once('ready-to-show', () => {
     if (!startHidden) w.show()
@@ -171,7 +173,7 @@ ipcMain.handle('settings:get', (): Settings => loadSettings())
 
 ipcMain.handle('settings:set', (_e, patch: Partial<Settings>): Settings => {
   const next = saveSettings(patch)
-  win?.setAlwaysOnTop(next.alwaysOnTop)
+  if (win) applyAlwaysOnTop(win, next.alwaysOnTop)
   refreshTray()
   return next
 })
@@ -181,6 +183,10 @@ ipcMain.handle('window:layout', (_e, next: Layout) => {
 })
 
 ipcMain.handle('screen:capture', (_e, maxWidth: number) => captureMainScreen(Math.min(Math.max(Number(maxWidth) || 768, 320), 1920)))
+
+ipcMain.handle('updates:status', () => updateStatus())
+ipcMain.handle('updates:check', () => checkNow())
+ipcMain.handle('updates:install', () => installUpdate())
 
 ipcMain.on('tray:state', (_e, state: TrayState) => {
   lastTrayState = state
@@ -216,12 +222,21 @@ if (!app.requestSingleInstanceLock()) {
         const u = updateStatus()
         if (u.state === 'ready') return { label: `Restart to update to ${u.version}`, enabled: true, click: installUpdateNow }
         if (u.state === 'available') return { label: `Download Garbis ${u.version}`, enabled: true, click: () => void downloadMacUpdate() }
-        if (u.state === 'downloading') return { label: `Downloading Garbis ${u.version}…`, enabled: false, click: () => {} }
-        return null
+        if (u.state === 'downloading') {
+          const pct = u.percent !== undefined && process.platform === 'win32' ? ` (${u.percent}%)` : ''
+          return { label: `Downloading Garbis ${u.version}…${pct}`, enabled: false, click: () => {} }
+        }
+        if (u.state === 'checking') return { label: 'Checking for updates…', enabled: false, click: () => {} }
+        if (u.state === 'unsupported') return null
+        const label = u.state === 'up-to-date' ? 'Check for updates (up to date)' : 'Check for updates'
+        return { label, enabled: true, click: () => void checkNow() }
       },
       quit: () => app.quit()
     })
-    setupUpdates(() => tray?.refresh())
+    setupUpdates(() => {
+      tray?.refresh()
+      win?.webContents.send('updates:changed', updateStatus())
+    })
     app.on('activate', () => showWindow()) // macOS: dock icon click
   })
 

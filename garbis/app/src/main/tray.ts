@@ -94,14 +94,14 @@ export class GarbisTray {
       },
       { type: 'separator' },
       {
-        label: 'Low mode (quick and funny)',
+        label: 'Regular mode (quick and funny)',
         type: 'radio',
         checked: s.mode === 'low',
         enabled: canSwitch,
         click: () => h.action('mode:low')
       },
       {
-        label: 'High mode (thinks harder)',
+        label: 'Locked in mode (thinks harder)',
         type: 'radio',
         checked: s.mode === 'high',
         enabled: canSwitch,

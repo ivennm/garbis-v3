@@ -134,6 +134,14 @@ button {
   border-color: #6a6a30;
 }
 
+/* app version, next to the mode badge */
+.version {
+  font-size: 10px;
+  opacity: 0.55;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
 .badge:disabled {
   cursor: default;
   opacity: 0.6;
@@ -277,6 +285,28 @@ button {
 }
 
 .actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Settings > Updates: an inline button (not the fixed Apply/Done bar) */
+.update-row {
+  display: flex;
+  margin-top: 6px;
+}
+
+.update-row button {
+  background: var(--line);
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 16px;
+}
+
+.update-row button.primary {
+  background: #0077aa;
+}
+
+.update-row button:disabled {
   opacity: 0.5;
   cursor: default;
 }

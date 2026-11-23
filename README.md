@@ -73,11 +73,11 @@ The Mac build is ad-hoc signed (no Apple certificate), so macOS may ask for the 
 
 **Day to day:**
 - **Closing the window doesn't quit Garbis.** He keeps listening from the tray / menu bar icon. Quit from its menu, or Cmd+Q on the Mac. "Start in the tray" is in the same menu.
-- Corner controls: connection dot, **LOW/HIGH** mode, mute mic, desktop audio (guests), transcript, settings.
-- Voice: "hey garbis …", "garbis, stop", "garbis think hard" (high mode), "garbis chill" (low mode), "garbis clip that".
+- Corner controls: connection dot, **REGULAR/LOCKED IN** mode, mute mic, desktop audio (guests), transcript, settings.
+- Voice: "hey garbis …", "garbis, stop", "garbis lock in" (locked in mode), "garbis lock out" (regular mode), "garbis clip that".
 - Say "garbis" at the start or end to talk **to** him. If his name just comes up mid-sentence, he decides whether to chime in (a joke, or a question he can answer) and otherwise stays quiet; the transcript marks it **mentioned**.
 - After he answers, you have 3 s to reply without saying "garbis".
-- **Screen vision:** ask "garbis, what am I looking at?", "can you see my screen?", "garbis, is this game any good?". He says "let me look", then answers about your **main monitor** about 7 s later. The eye icon (corner, settings, tray) turns it on or off. While it's on, the app sends a small screenshot every 5 s; the server keeps only the latest one, in memory, and only looks when you ask.
+- **Screen vision:** ask "garbis, what am I looking at?", "can you see my screen?", "garbis, is this game any good?". He says a quick "let me take a look…" line (different ones in regular and locked in mode), adds a "hmm, this appears to be…" if the answer is slow, then answers about your **main monitor** about 7 s after you asked. The eye icon (corner, settings, tray) turns it on or off. While it's on, the app sends a small screenshot every 5 s; the server keeps only the latest one, in memory, and only looks when you ask.
 - Open on a second device: it takes over (the first shows **Use here**). Close it, and the first takes back over by itself.
 
 **Desktop audio fallback (Mac):** if system audio capture won't work, install [BlackHole](https://existential.audio/blackhole/) (2ch). Make a Multi-Output Device in Audio MIDI Setup (your speakers/headphones + BlackHole) and use it as the system output. Then pick **BlackHole 2ch** as the desktop audio **Source** in Garbis's settings.

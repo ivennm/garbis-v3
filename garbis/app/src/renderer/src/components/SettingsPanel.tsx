@@ -1,6 +1,6 @@
 /** Settings screen (ARCHITECTURE.md §4.5). The window grows while it's open. */
 import { useEffect, useState } from 'react'
-import type { Settings } from '../../../shared/types'
+import type { Settings, UpdateStatus } from '../../../shared/types'
 import { controller } from '../controller'
 import { useGarbis } from '../state/store'
 
@@ -25,6 +25,80 @@ function useDevices(): Devices {
     return () => navigator.mediaDevices.removeEventListener('devicechange', load)
   }, [])
   return devices
+}
+
+/** The app's update status, live (main/updater.ts pushes every change). */
+function useUpdates(): { status: UpdateStatus; version: string; platform: string } {
+  const [status, setStatus] = useState<UpdateStatus>({ state: 'none' })
+  const [info, setInfo] = useState({ version: '', platform: '' })
+  useEffect(() => {
+    void window.garbis.updateStatus().then(setStatus)
+    void window.garbis.appInfo().then((i) => setInfo({ version: i.version, platform: i.platform }))
+    return window.garbis.onUpdateStatus(setStatus)
+  }, [])
+  return { status, ...info }
+}
+
+function UpdatesSection() {
+  const { status, version, platform } = useUpdates()
+  const mac = platform === 'darwin'
+  let text: string
+  let button: { label: string; onClick: () => void; disabled?: boolean } | null = {
+    label: 'Check for updates',
+    onClick: () => void window.garbis.checkForUpdates()
+  }
+  switch (status.state) {
+    case 'unsupported':
+      text = 'Updates only work in the installed app (not in dev runs).'
+      button = null
+      break
+    case 'none':
+      text = 'Garbis also checks by itself a little after starting, and every few hours.'
+      break
+    case 'checking':
+      text = 'Checking the Garbis server…'
+      button = { label: 'Checking…', onClick: () => {}, disabled: true }
+      break
+    case 'up-to-date':
+      text = `You're on the newest version (checked ${new Date(status.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}).`
+      break
+    case 'downloading':
+      text = `Downloading Garbis ${status.version}…` + (status.percent !== undefined && !mac ? ` ${status.percent}%` : '')
+      button = { label: 'Downloading…', onClick: () => {}, disabled: true }
+      break
+    case 'ready':
+      text = `Garbis ${status.version} is downloaded. Restart to switch to it (it also installs next time Garbis quits).`
+      button = { label: 'Restart to update', onClick: () => void window.garbis.installUpdate() }
+      break
+    case 'available':
+      text = `Garbis ${status.version} is out. Download it, then drag Garbis to Applications.`
+      button = { label: 'Download update', onClick: () => void window.garbis.installUpdate() }
+      break
+    case 'error':
+      text = `Couldn't update: ${status.message}`
+      break
+  }
+  return (
+    <section>
+      <h2>Updates</h2>
+      <p className="hint">
+        {version ? `Version ${version}. ` : ''}
+        {text}
+      </p>
+      {button && (
+        <div className="update-row">
+          <button
+            type="button"
+            className={status.state === 'ready' || status.state === 'available' ? 'primary' : ''}
+            disabled={button.disabled}
+            onClick={button.onClick}
+          >
+            {button.label}
+          </button>
+        </div>
+      )}
+    </section>
+  )
 }
 
 /** The saved device, if it isn't plugged in right now (so the picker doesn't pretend it's "System default"). */
@@ -236,6 +310,8 @@ export default function SettingsPanel() {
           Start in the tray <span className="hint">(closing the window always keeps Garbis listening in the tray)</span>
         </label>
       </section>
+
+      <UpdatesSection />
 
       <div className="actions">
         <button type="button" disabled={!dirty} onClick={() => void save()}>

@@ -4,7 +4,7 @@
  */
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { GarbisBridge, TrayAction } from '../shared/types'
+import type { GarbisBridge, TrayAction, UpdateStatus } from '../shared/types'
 
 const bridge: GarbisBridge = {
   appInfo: () => ipcRenderer.invoke('app:info'),
@@ -22,6 +22,14 @@ const bridge: GarbisBridge = {
     const listener = () => handler()
     ipcRenderer.on('settings:changed', listener)
     return () => ipcRenderer.removeListener('settings:changed', listener)
+  },
+  updateStatus: () => ipcRenderer.invoke('updates:status'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
+  onUpdateStatus: (handler) => {
+    const listener = (_e: IpcRendererEvent, status: UpdateStatus) => handler(status)
+    ipcRenderer.on('updates:changed', listener)
+    return () => ipcRenderer.removeListener('updates:changed', listener)
   }
 }
 
