@@ -130,7 +130,7 @@ class Turn:
 class Garbis:
     def __init__(self, ui, brain, voice, player, stt, cmds, post: Callable[[dict | bytes], None],
                  on_memory_changed: Optional[Callable[[bool], None]] = None,
-                 on_mode_changed: Optional[Callable[[str], None]] = None, chat=None):
+                 on_mode_changed: Optional[Callable[[str], None]] = None, chat=None, transcript=None):
         self.ui = ui
         self.brain = brain
         self.voice = voice
@@ -141,6 +141,7 @@ class Garbis:
         self.on_memory_changed = on_memory_changed     # (evicted) -> save + maybe re-prime
         self.on_mode_changed = on_mode_changed         # (mode) -> save state
         self.chat = chat                               # twitch.ChatReader, or None (no Twitch)
+        self.transcript = transcript                   # transcript.Transcript (daily logs), or None
         self._last_chat_post = -1e9                    # monotonic time of Garbis's last chat post
         self.turn: Optional[Turn] = None
         self.followup_until = 0.0
@@ -285,6 +286,8 @@ class Garbis:
     def _heard(self, source: str, text: str, action: str):
         log.info("[%s] heard: %s  -> %s", source, text, action)
         self.post({"type": "heard", "source": source, "text": text, "action": action})
+        if self.transcript and action != "ignored":      # ignored = not meant for him (or game audio)
+            self.transcript.heard(source, text, action)
 
     async def _on_utterance(self, ev: SpeechEvent, t_heard: float):
         if ev.source == "desktop" and self.stt.busy:
@@ -447,6 +450,8 @@ class Garbis:
         evicted = self.brain.remember(text, "mic", f"[posted in chat] {message}")   # so he knows he did it
         if self.on_memory_changed:
             self.on_memory_changed(evicted)
+        if self.transcript:
+            self.transcript.said(message, "posted in chat")
         await self.say([config.CHAT_POSTED_LINE.format(message=message)])
 
     def _chat_prompt(self) -> tuple[str, str]:
@@ -631,6 +636,11 @@ class Garbis:
             if not turn.spoken and not turn.event:      # a missed thank-you isn't worth an error line
                 await self._speak_error()
         finally:
+            if self.transcript and turn.spoken:
+                tags = ["stream event"] if turn.event else []
+                if interrupted:
+                    tags.append("interrupted")
+                self.transcript.said(" ".join(turn.spoken), ", ".join(tags))
             if turn.fixed is None and turn.text and not turn.event:
                 said = " ".join(turn.spoken)
                 if interrupted and said:

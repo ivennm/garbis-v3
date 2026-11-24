@@ -22,6 +22,7 @@ from .memory import Memory
 from .remote import RemotePlayer, RemoteUI
 from .session import SessionManager
 from .stt import Transcriber
+from .transcript import Transcript
 from .tts import Voice
 from .twitch import ChatReader, Twitch
 
@@ -42,6 +43,7 @@ class Server:
         self.brain: Brain | None = None
         self.twitch = Twitch()
         self.chat = ChatReader(self.twitch)
+        self.transcript = Transcript(config.LOG_DIR)
         self.garbis: Garbis | None = None
         self._bg: set[asyncio.Task] = set()
         self._reprime_needed = False
@@ -65,6 +67,7 @@ class Server:
             RemoteUI(self.sessions.post), self.brain, Voice(), RemotePlayer(self.sessions.post),
             self.stt, Commands(self.twitch), self.sessions.post,
             on_memory_changed=self._memory_changed, on_mode_changed=self._mode_changed, chat=self.chat,
+            transcript=self.transcript,
         )
         self.sessions.handler = self.garbis
         self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)
@@ -76,6 +79,7 @@ class Server:
         else:
             log.warning("Twitch tokens missing -- no chat (run tools/twitch_auth.py bot / broadcaster)")
         self.ready = True                                           # 4. open for apps
+        self.transcript.started(__version__, self.brain.mode)
         log.info("Garbis server %s ready on %s:%d (%s mode, whisper on %s)",
                  __version__, config.HOST, config.PORT, self.brain.mode, self.stt.device)
 

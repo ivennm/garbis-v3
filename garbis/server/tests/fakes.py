@@ -148,12 +148,12 @@ class FakeSTT:
         return audio
 
 
-def make_garbis(brain=None, app=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
+def make_garbis(brain=None, app=None, transcript=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
     app = app or FakeApp()
     brain = brain or FakeBrain()
     voice = FakeVoice()
     player = RemotePlayer(app.post)
     app.player = player
-    g = Garbis(RemoteUI(app.post), brain, voice, player, FakeSTT(), Commands(), app.post)
+    g = Garbis(RemoteUI(app.post), brain, voice, player, FakeSTT(), Commands(), app.post, transcript=transcript)
     app.garbis = g
     return g, app, brain, voice

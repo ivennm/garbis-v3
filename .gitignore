@@ -1,6 +1,9 @@
 # local planning notes (kept out of the repo; ARCHITECTURE.md and README.md are committed)
 /APP_PLAN.md
 /COMMANDS.md
+/TODO.md
+/MEMORIES-APP-ABOUT.md
+/Garbis Glasses - Build Plan.md
 
 # secrets
 .env
@@ -14,6 +17,9 @@ __pycache__/
 
 # server runtime data (memory, state)
 garbis/server/data/
+
+# daily conversation logs (what you said to Garbis and his replies)
+garbis/server/logs/
 
 # node / electron
 node_modules/

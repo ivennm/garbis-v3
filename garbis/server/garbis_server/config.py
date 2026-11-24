@@ -18,6 +18,7 @@ HOST = os.getenv("GARBIS_BIND", "0.0.0.0")     # LAN + Tailscale only; never por
 PORT = int(os.getenv("GARBIS_PORT", "8765"))
 GARBIS_TOKEN = os.getenv("GARBIS_TOKEN", "")    # empty = no check (warned at startup)
 DATA_DIR = Path(os.getenv("GARBIS_DATA_DIR", str(SERVER_DIR / "data")))   # memory.json, state.json
+LOG_DIR = Path(os.getenv("GARBIS_LOG_DIR", str(SERVER_DIR / "logs")))       # daily conversation logs (v3)
 HELLO_TIMEOUT_S = 10                            # a new connection must send `hello` within this
 CLIP_TIMEOUT_PAD_S = 3.0                        # clip_ended never came: assume ended after duration + this
 
