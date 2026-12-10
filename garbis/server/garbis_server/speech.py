@@ -167,6 +167,17 @@ _SIR_LEAD = re.compile(r"(?i)^(\W*)sir\s*[,.!]\s*")
 _SIR_TAIL = re.compile(r"(?i)[,.]?\s+sir(?=\s*[.!?…]|\s*$)")
 
 
+_FILLER_QUESTION = re.compile(
+    r"(?i)^(?:so,?\s+|okay,?\s+|now,?\s+)?(?:what(?:'s|’s| is)?\s+(?:next|now|new|up|the next (?:move|play|step)|"
+    r"the move|on your mind)|what next|anything else|what else)(?:,?\s+sir)?\s*\?$")
+
+
+def is_filler_question(text: str) -> bool:
+    """ "What's next?" / "What now?" / "What's on your mind?" tacked onto a reply (locked in mode did it on most
+    replies, 2026-12-09). Asks nothing real, and a reply ending in "?" keeps the conversation open longer."""
+    return bool(_FILLER_QUESTION.match(text.strip()))
+
+
 def has_sir(text: str) -> bool:
     return re.search(r"(?i)\bsir\b", text) is not None
 

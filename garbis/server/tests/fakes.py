@@ -76,6 +76,7 @@ class FakeBrain:
         self.chime = False                            # answer to should_chime_in()
         self.chime_asked: list[str] = []
         self.images: list[bytes | None] = []          # image passed to each stream_sentences call
+        self.texts: list[str] = []                    # text passed to each stream_sentences call
         self.contexts: list[str] = []                 # context passed to each stream_sentences call
         self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
@@ -94,6 +95,7 @@ class FakeBrain:
     async def stream_sentences(self, text, source, image=None, context="", long=False):
         self.longs.append(long)
         self.images.append(image)
+        self.texts.append(text)
         self.contexts.append(context)
         if self.fail:
             raise ConnectionError("ollama down")

@@ -81,6 +81,11 @@ STOP_END_SILENCE_MS = 300      # while Garbis talks, react to "stop" after this 
 FOLLOWUP_SECONDS = 8           # after Garbis talks, you can reply from the mic without saying "garbis" (3 before)
 FOLLOWUP_AFTER_QUESTION_S = 12 # ...longer when he just asked you something
 FIXED_FOLLOWUP_S = 3           # after a fixed line ("Clip made!", "Done."): the old short window
+# 2026-12-09: replies to things said WITHOUT "garbis" open the window again, so remarks to guests ("he's really
+# fast", "oh no", "oh he's talking about someone") got answered one after another, and "garbis stop" didn't end it.
+# After this many replies in a row to un-named follow-ups, the next one needs "garbis" (a real question he asks
+# still gets its answer). "stop" closes the window outright.
+FOLLOWUP_MAX_CHAIN = 2
 # Said without "garbis" in the window: these end the conversation quietly instead of getting a reply
 # (the logs had "nothing." / "thanks" turning into four-sentence speeches).
 CONVO_END_PHRASES = (

@@ -105,6 +105,72 @@ async def test_followup_window(monkeypatch):
     assert len(brain.remembered) == 2
 
 
+async def test_followups_without_his_name_run_out():
+    # 2026-12-09 logs: "he's really fast." / "oh no." / "i just joined the server..." each got a reply, and every
+    # reply opened the window again
+    g, app, brain, _ = make_garbis(FakeBrain(replies=["Okay."]))
+    await hear(g, "hey garbis hi")
+    await idle(g)
+    for text in ("he's really fast", "i joined with two accounts"):      # FOLLOWUP_MAX_CHAIN = 2
+        await hear(g, text)
+        await idle(g)
+        assert app.heard()[-1] == (text, "followup")
+    await hear(g, "oh he's talking about someone")
+    assert app.heard()[-1] == ("oh he's talking about someone", "ignored")
+    await hear(g, "hey garbis what do you think")                         # his name starts it again
+    await idle(g)
+    assert app.heard()[-1] == ("hey garbis what do you think", "reply")
+    await hear(g, "and why is that")
+    await idle(g)
+    assert app.heard()[-1] == ("and why is that", "followup")
+
+
+async def test_stop_while_talking_ends_the_conversation():
+    # logs: "garbis stop" then "okay, watch how fast he replies now." -> he answered it
+    brain = FakeBrain(replies=[f"Sentence {i}." for i in range(8)])
+    brain.sentence_delay = 0.05
+    g, app, _, _ = make_garbis(brain)
+    await hear(g, "hey garbis tell me about gpus")
+    await until(lambda: app.of("say"))
+    await hear(g, "garbis stop")
+    await idle(g)
+    assert ("garbis stop", "stop") in app.heard()
+    await hear(g, "okay watch how fast he replies now")
+    assert app.heard()[-1] == ("okay watch how fast he replies now", "ignored")
+
+
+async def test_stop_after_he_finished_is_quiet():
+    # logs: "garbis stop." when he was already done -> "Stopped." / "I'm stopped."
+    g, app, brain, voice = make_garbis(FakeBrain(replies=["Paul Libra, welcome."]))
+    await hear(g, "hey garbis hi")
+    await idle(g)
+    spoken = len(voice.spoken)
+    await hear(g, "garbis stop")
+    await idle(g)
+    assert app.heard()[-1] == ("garbis stop", "stop")
+    assert len(voice.spoken) == spoken
+    await hear(g, "oh he's talking about someone")
+    assert app.heard()[-1] == ("oh he's talking about someone", "ignored")
+
+
+async def test_filler_question_is_dropped():
+    g, app, _, _ = make_garbis(FakeBrain(replies=["Fast like a flash.", "What's next?"]))
+    await hear(g, "hey garbis he's really fast")
+    await idle(g)
+    assert [s["text"] for s in app.of("say")] == ["Fast like a flash."]
+
+
+@pytest.mark.parametrize("text, filler", [
+    ("What's next?", True), ("What now?", True), ("What’s the next move?", True), ("What's on your mind?", True),
+    ("What's next, sir?", True), ("Anything else?", True),
+    ("What's the code?", False), ("Oh no—what just happened?", False), ("What do you think?", False),
+    ("Want me to look it up?", False),
+])
+def test_is_filler_question(text, filler):
+    from garbis_server.speech import is_filler_question
+    assert is_filler_question(text) is filler
+
+
 async def test_desktop_needs_the_wake_word():
     g, app, brain, _ = make_garbis()
     await hear(g, "nice video everyone", "desktop")
@@ -319,6 +385,46 @@ async def test_screen_question_looks_and_restores():
     assert opener in config.LOOK_LINES["low"]                        # covers the model swap
     assert [s["text"] for s in app.of("say")] == [opener, "That's Hollow Knight on Steam, beep!"]  # fast: no bridge
     assert brain.remembered[0][2] == f"{opener} That's Hollow Knight on Steam, beep!"
+
+
+async def test_question_right_after_a_look_looks_again():
+    # 2026-12-09 logs: "find the panda" (look), then "okay, give me the row and column where is it?" went to the
+    # talking model, which can't see, and it made up "row 4, column 7"
+    brain = FakeBrain(replies=["A find the panda puzzle."])
+    g, app, _, _ = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "hey garbis what am i looking at? find the panda.")
+    await idle(g)
+    await hear(g, "okay, give me the row and column where is it?")
+    await idle(g)
+    assert app.heard()[-1] == ("okay, give me the row and column where is it?", "look")
+    assert brain.images == [JPEG, JPEG]
+    # the vision model has no memory, so it gets the earlier question too
+    assert brain.texts[-1] == "hey garbis what am i looking at? find the panda. ... okay, give me the row and column where is it?"
+    assert brain.remembered[-1][0] == "okay, give me the row and column where is it?"   # memory keeps my words
+
+
+@pytest.mark.parametrize("text", ["let me go check.", "he failed it again.", "haha nice"])
+async def test_remark_after_a_look_doesnt_look_again(text):
+    brain = FakeBrain(replies=["A find the panda puzzle."])
+    g, app, _, _ = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "hey garbis what am i looking at?")
+    await idle(g)
+    await hear(g, text)
+    await idle(g)
+    assert brain.images[1:] in ([], [None])                          # no second look
+
+
+async def test_question_after_a_normal_reply_doesnt_look():
+    brain = FakeBrain(replies=["Beep boop."])
+    g, app, _, _ = make_garbis(brain)
+    app.screen = JPEG
+    await hear(g, "hey garbis tell me a joke")
+    await idle(g)
+    await hear(g, "where did you hear that?")
+    await idle(g)
+    assert JPEG not in brain.images
 
 
 async def test_wake_word_then_screen_question_still_looks():

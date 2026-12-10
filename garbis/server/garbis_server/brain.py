@@ -61,8 +61,25 @@ class Brain:
         content = context.replace("{question}", question) if "{question}" in context else context + question
         return self._history() + [{"role": "user", "content": content + reminder}]
 
+    async def only_loaded(self, keep: str):
+        """Unloads every model Ollama has in memory except `keep`, before `keep` loads. 2026-12-09: on the 8 GB
+        RTX 3060 PC a 5 GB talking model + the vision model don't fit, and Windows then quietly spills into system
+        RAM (41 -> 1 token/s) instead of Ollama unloading one. OLLAMA_MAX_LOADED_MODELS=1 there kept getting lost,
+        so Garbis does it himself. Best effort: a failure here must never cost a reply."""
+        want = keep if ":" in keep else keep + ":latest"
+        try:
+            ps = await self.client.ps()
+            for m in ps.get("models", []) or []:
+                name = m.get("name") or m.get("model") or ""
+                if name and name != want:
+                    await self.client.generate(model=name, prompt="", keep_alive=0)
+                    log.info("brain: unloaded %s", name)
+        except Exception as e:
+            log.warning("brain: couldn't unload other models (%s)", e)
+
     async def warmup(self):
-        """Loads the current model into video memory (an empty generate)."""
+        """Loads the current model into video memory (an empty generate), alone."""
+        await self.only_loaded(self.model)
         await self.client.generate(model=self.model, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
                                    options={"num_ctx": self.spec["num_ctx"], "num_gpu": config.OLLAMA_NUM_GPU})
         log.info("brain: %s loaded (%s mode)", self.model, self.mode)
@@ -87,7 +104,7 @@ class Brain:
         if mode not in config.MODES:
             raise ValueError(f"unknown mode {mode!r}")
         self.mode = mode
-        await self.warmup()        # OLLAMA_MAX_LOADED_MODELS=1 unloads the other model
+        await self.warmup()        # unloads the other mode's model first (only_loaded)
         await self.reprime()
 
     async def should_chime_in(self, text: str, source: str) -> bool:
@@ -184,6 +201,7 @@ class Brain:
             messages = [{"role": "system", "content": config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM)},
                         {"role": "user", "content": tag(text, source), "images": [base64.b64encode(image).decode()]}]
             model, options = config.VISION_MODEL, dict(config.VISION_OPTIONS)
+            await self.only_loaded(model)    # the talking model makes room; restore() brings it back
         stream = await self.client.chat(
             model=model,
             messages=messages,

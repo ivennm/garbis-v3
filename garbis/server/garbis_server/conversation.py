@@ -31,7 +31,7 @@ from . import PROTOCOL_VERSION, __version__, commands, config
 from . import search
 from .moderation import answer_of
 from .vad import SpeechEvent, SpeechSegmenter
-from .speech import drop_sir, has_sir, in_character
+from .speech import drop_sir, has_sir, in_character, is_filler_question
 from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
@@ -210,6 +210,17 @@ def wants_screen(text: str) -> bool:
     return any(f" {p} " in t or f" {p}s " in t for p in config.SCREEN_PHRASES) or points_at_something(text)
 
 
+_ASKS_WORDS = re.compile(r"\b(where|which|row|column|left|right|top|bottom|corner|color|colour|how many|"
+                         r"what|who|is it|is that|are you sure)\b")
+
+
+def asks_about_look(text: str) -> bool:
+    """A question right after a look ("give me the row and column, where is it?", "is that true?"). 2026-12-09:
+    those went to the talking model, which can't see the screen, and it made up "row 4, column 7"."""
+    t = text.lower().strip()
+    return t.rstrip(" \"')”’").endswith("?") or bool(_ASKS_WORDS.search(t))
+
+
 class Turn:
     def __init__(self, turn_id: int, text: Optional[str], source: str, fixed: Optional[list[str]] = None):
         self.id = turn_id
@@ -227,6 +238,8 @@ class Turn:
         self.route = False            # ask the brain first: LOOK or ANSWER (smart routing)
         self.long = False             # asked for a story / explanation: more sentences, LONG_REMINDER
         self.heard_label = ""         # routed turns post their "heard" line once the route is known
+        self.look_text = ""           # a follow-up look: the question the vision model gets (with the earlier one)
+        self.unaddressed = False      # a follow-up said without "garbis" (FOLLOWUP_MAX_CHAIN)
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
         self.started_at = time.monotonic()
@@ -262,6 +275,8 @@ class Garbis:
         self.followup_until = 0.0
         self.last_reply_question = False               # his last reply ended with a question to me
         self.last_long = False                         # his last reply was a story / long answer
+        self.last_look = ""                            # what his last reply looked at the screen for ("" = not a look)
+        self.followup_chain = 0                        # replies in a row to things said without "garbis"
         self._last_sir_turn = -100                     # locked in: the last turn that kept a "sir" (SIR_EVERY_TURNS)
         self.last_turn_end = 0.0
         self.mic_speaking = False
@@ -360,6 +375,7 @@ class Garbis:
             seg.discard()
         self.mic_speaking = False
         self.followup_until = 0.0
+        self.last_look = ""
         if conn is not None:
             self.ui.set_state("idle", force=True)      # the new app has no state yet
             self._post_mode()
@@ -475,7 +491,7 @@ class Garbis:
                 if config.INTERRUPTIONS_ENABLED and is_stop(text):
                     self._heard("mic", text, "stop")
                     await self._cancel_turn()
-                    self.followup_until = time.monotonic() + config.FOLLOWUP_SECONDS
+                    self._end_conversation()       # 2026-12-09: was a fresh window, so he answered the next remark
                     self.ui.set_state("idle")
                     return
                 if (turn.source == "mic" and turn.fixed is None and not turn.spoken
@@ -498,6 +514,11 @@ class Garbis:
             if kind:
                 self._heard("mic", text, "command")
                 self._spawn(self._run_command(kind, text))
+            elif (address is not None or in_followup) and config.INTERRUPTIONS_ENABLED and is_stop(text):
+                self._heard("mic", text, "stop")             # "garbis stop" after he finished: quiet, not "Stopped."
+                self._end_conversation()
+                if not self.mic_speaking:
+                    self.ui.set_state("idle")
             elif (address in ("named", "mentioned") or (address is None and in_followup)) and ends_conversation(text):
                 self._heard("mic", text, "ended")             # "thanks" / "nothing": no speech about it
                 self.followup_until = 0.0
@@ -515,6 +536,8 @@ class Garbis:
                 self._mic_turn(text, t_heard, t_stt, "mentioned", optional=True)
             elif in_followup:
                 self._mic_turn(text, t_heard, t_stt, "followup")
+                if self.turn is not None:
+                    self.turn.unaddressed = True
             else:
                 self._heard("mic", text, "ignored")
                 if not self.mic_speaking:
@@ -554,6 +577,12 @@ class Garbis:
         elif wants_screen(text):
             self._heard("mic", text, "look")
             self._start_turn(text, "mic", t_heard, t_stt, vision=True, optional=optional)
+        elif talking and not optional and self.last_look and asks_about_look(text):
+            # he just looked; a question about it needs a fresh look (with the earlier question, since the vision
+            # model has no memory: "where is it?" alone doesn't say what "it" is)
+            self._heard("mic", text, "look")
+            turn = self._start_turn(text, "mic", t_heard, t_stt, vision=True)
+            turn.look_text = f"{self.last_look} ... {text}"
         elif talking and not optional:
             self._heard("mic", text, label)
             self._start_turn(text, "mic", t_heard, t_stt).long = long
@@ -802,6 +831,13 @@ class Garbis:
         turn.task = asyncio.create_task(self._run_turn(turn, prev.task if prev else None))
         return turn
 
+    def _end_conversation(self):
+        """After "stop": no follow-up window, so the next thing said without "garbis" isn't for him."""
+        self.followup_until = 0.0
+        self.followup_chain = 0
+        self.last_reply_question = False
+        self.last_look = ""
+
     async def _cancel_turn(self):
         turn = self.turn
         if turn and turn.task and not turn.task.done():
@@ -843,7 +879,8 @@ class Garbis:
                 if shot is None:
                     await sentences.put(self._cant_see_line())
                 else:
-                    answer = aiter(capped(self.brain.stream_sentences(turn.text, turn.source, image=shot),
+                    answer = aiter(capped(self.brain.stream_sentences(turn.look_text or turn.text, turn.source,
+                                                                      image=shot),
                                           max_sentences(turn.text)))
                     first = asyncio.ensure_future(anext(answer, _DONE))
                     try:
@@ -886,6 +923,7 @@ class Garbis:
             await sentences.put(_DONE)
 
         async def synthesize():
+            kept = 0                                          # sentences of this reply already queued to speak
             while (s := await sentences.get()) is not _DONE:
                 s = in_character(s, self.brain.mode)          # locked in: no beeps, "sir"
                 if s and self.brain.mode == "high" and turn.fixed is None and has_sir(s):
@@ -893,6 +931,9 @@ class Garbis:
                         s = drop_sir(s)                       # "Got it, sir." -> "Got it." (not every reply)
                     else:
                         self._last_sir_turn = turn.id
+                if s and turn.fixed is None and kept and is_filler_question(s):
+                    log.info("Garbis: (dropped filler question %r)", s)
+                    continue                                  # "What's next?" after a reply asks nothing
                 if not s:
                     continue
                 if turn.filtered and not is_clean(s):
@@ -904,6 +945,7 @@ class Garbis:
                     log.warning("TTS error: %s", e)
                     continue
                 if audio:
+                    kept += 1
                     await clips.put((s, audio))
             await clips.put(_DONE)
 
@@ -960,8 +1002,13 @@ class Garbis:
                         window = config.FIXED_FOLLOWUP_S       # "Clip made!" isn't the start of a conversation
                     else:
                         window = config.FOLLOWUP_AFTER_QUESTION_S if asked else config.FOLLOWUP_SECONDS
+                    if turn.source == "mic":
+                        self.followup_chain = self.followup_chain + 1 if turn.unaddressed else 0
+                    if self.followup_chain >= config.FOLLOWUP_MAX_CHAIN and not asked:
+                        window = 0.0          # enough replies to things not said to him; "garbis" starts again
                     self.last_reply_question = asked
                     self.last_long = turn.fixed is None and (turn.long or wants_long(turn.text or ""))
+                    self.last_look = (turn.look_text or turn.text or "") if turn.vision else ""
                     self.followup_until = self.last_turn_end + window
                 self.ui.set_state("idle")
 
