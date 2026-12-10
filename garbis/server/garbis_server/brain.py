@@ -40,6 +40,7 @@ class Brain:
         self.mode = mode if mode in config.MODES else config.DEFAULT_MODE
         self.client = client or ollama.AsyncClient(host=config.OLLAMA_HOST)
         self.vision_used = False          # the vision model was loaded for a look; restore() undoes it
+        self.vram_gb = dict(config.MODEL_VRAM_GB)    # model -> GB on the GPU, updated from `ollama ps`
 
     @property
     def spec(self) -> dict:
@@ -76,18 +77,31 @@ class Brain:
         return self._history() + [{"role": "user", "content": content + reminder}]
 
     async def only_loaded(self, keep: str):
-        """Unloads every model Ollama has in memory except `keep`, before `keep` loads. 2026-12-09: on the 8 GB
-        RTX 3060 PC a 5 GB talking model + the vision model don't fit, and Windows then quietly spills into system
-        RAM (41 -> 1 token/s) instead of Ollama unloading one. OLLAMA_MAX_LOADED_MODELS=1 there kept getting lost,
-        so Garbis does it himself. Best effort: a failure here must never cost a reply."""
-        want = keep if ":" in keep else keep + ":latest"
+        """Makes room for `keep` before it loads. 2026-12-09: on the 8 GB RTX 3060 PC a 5 GB talking model + the
+        vision model don't fit, and Windows then quietly spills into system RAM (41 -> 1 token/s) instead of Ollama
+        unloading one. OLLAMA_MAX_LOADED_MODELS=1 there kept getting lost, so Garbis does it himself.
+        2026-12-10: models that fit together under config.VRAM_BUDGET_GB stay loaded (locked in + vision: looks
+        skip the ~11 s load and his next reply skips the reload). Unknown sizes never count as fitting.
+        Best effort: a failure here must never cost a reply."""
+        want = _full_name(keep)
         try:
             ps = await self.client.ps()
+            others = []
             for m in ps.get("models", []) or []:
                 name = m.get("name") or m.get("model") or ""
+                size = m.get("size_vram") or 0
+                if name and size:
+                    self.vram_gb[name] = size / 1e9
                 if name and name != want:
-                    await self.client.generate(model=name, prompt="", keep_alive=0)
-                    log.info("brain: unloaded %s", name)
+                    others.append(name)
+            total = self.vram_gb.get(want)
+            for name in others:                       # most recently used first stay, if they fit
+                size = self.vram_gb.get(name)
+                if total is not None and size is not None and total + size <= config.VRAM_BUDGET_GB:
+                    total += size
+                    continue
+                await self.client.generate(model=name, prompt="", keep_alive=0)
+                log.info("brain: unloaded %s", name)
         except Exception as e:
             log.warning("brain: couldn't unload other models (%s)", e)
 
@@ -279,3 +293,7 @@ class Brain:
     def remember(self, text: str, source: str, said: str) -> bool:
         """Returns True if old memory was dropped (caller re-primes when idle)."""
         return self.memory.add(tag(text, source), said)
+
+
+def _full_name(model: str) -> str:
+    return model if ":" in model else model + ":latest"

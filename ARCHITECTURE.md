@@ -319,7 +319,7 @@ The "make up a number" sentence is **only in low mode** (PLAN.md §5).
 - **Every request uses `think: false` and `keep_alive: 60m`.** Only instruct builds are allowed (PLAN.md §5).
 - **Switching** happens from the badge, the tray, or the mic only ("garbis think hard" / "garbis high mode" for high, "garbis chill" / "garbis low mode" for low):
   1. Send `mode {status: loading}` and say "switching brains, beep boop".
-  2. Load the new model with an empty request. `OLLAMA_MAX_LOADED_MODELS=1` unloads the old one, and the swap takes 2–5 s.
+  2. Load the new model with an empty request. `brain.only_loaded` unloads the old one first (2026-12-10: unless both fit under `VRAM_BUDGET_GB`, e.g. locked in + vision on the RTX 3060, which then stay loaded together), and the swap takes 2–5 s.
   3. Re-prime memory with the new system prompt, then send `mode {status: ready}`.
   4. Save the mode to `data/state.json`.
 - **A question asked during the switch** just waits for the model to finish loading. Nothing else is needed.

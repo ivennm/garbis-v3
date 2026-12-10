@@ -31,6 +31,14 @@ OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 # a different value makes Ollama reload the model.
 OLLAMA_NUM_GPU = 99
 OLLAMA_KEEP_ALIVE = "60m"      # keep the model loaded so replies never cold-start
+# Models loaded side by side on the brain's GPU (brain.only_loaded). 0 = only one at a time (the 4 GB GTX 1650).
+# 2026-12-10 on the 8 GB RTX 3060 (BIG_UPDATE_PLAN.md phase 4): qwen3:4b-instruct 3.18 GB + qwen3.5:4b 3.13 GB stay
+# loaded together, all on the GPU; a look at a fresh 1280 px frame takes ~1.15 s and a reply started during it
+# still gets its first word in 0.05 s. llama3.1:8b (4.92 GB) + vision doesn't fit, so regular mode still swaps.
+VRAM_BUDGET_GB = float(os.getenv("GARBIS_VRAM_BUDGET_GB", "0"))
+MODEL_VRAM_GB = {                  # measured with num_ctx 4096 (ollama ps); learned at runtime too
+    "qwen3:4b-instruct": 3.18, "qwen3.5:4b": 3.13, "qwen3.5:2b": 2.7, "llama3.1:8b": 4.92, "llama3.2:latest": 2.6,
+}
 MEMORY_SIZE = 10               # exchanges kept; past this the oldest half is dropped at once (v3)
 DEFAULT_MODE = "low"
 
