@@ -51,8 +51,15 @@ def test_switches_start_off_or_from_saved_state():
 
 
 def test_welcome_carries_the_switches():
-    g, *_ = make_garbis(switches={"constant_watch": True})
+    brain = FakeBrain()
+    brain.mode = "high"                                       # constant watch is a locked in thing
+    g, *_ = make_garbis(brain, switches={"constant_watch": True})
     assert g.welcome()["switches"] == {"constant_watch": True, "chatty": False, "chatty_auto": False}
+
+
+def test_watch_saved_in_regular_mode_starts_off():
+    g, *_ = make_garbis(switches={"constant_watch": True})
+    assert not g.switches["constant_watch"]
 
 
 async def test_app_button_flips_a_switch_and_every_app_hears_it():
@@ -81,7 +88,9 @@ async def test_by_voice_he_says_so():
     await hear(g, "garbis constant watch on")
     await idle(g)
     assert g.switches["constant_watch"]
-    assert voice.spoken == [config.SWITCH_LINES[("constant_watch", True)]["low"]]
+    # constant watch runs in locked in (2026-12-10): he locks in first, then says it in the locked in voice
+    assert voice.spoken == [config.SWITCHING_LINES["high"], config.SWITCH_LINES[("constant_watch", True)]["high"]]
+    assert brain.switched == ["high"]
     assert app.heard() == [("garbis constant watch on", "command")]
 
 

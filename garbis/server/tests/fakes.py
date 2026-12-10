@@ -97,6 +97,9 @@ class FakeBrain:
         self.longterm_answer = ("game", "My favorite game is Fortnite")   # what longterm_fact() writes
         self.longterm_numbers: list[int] = [1]        # what longterm_match() picks
         self.longterm_asks: list[str] = []
+        self.fits = True                              # vision_fits(): talking + vision model loaded together
+        self.scenes: list[str] = []                   # what scene() answers, in order
+        self.scene_images: list[bytes] = []
 
     async def stream_sentences(self, text, source, image=None, context="", long=False):
         self.sources.append(source)
@@ -162,6 +165,14 @@ class FakeBrain:
     def remember(self, text, source, said):
         self.remembered.append((text, source, said))
         return False
+
+    def vision_fits(self):
+        return self.fits
+
+    async def scene(self, image):
+        self.scene_images.append(image)
+        await asyncio.sleep(0)
+        return self.scenes.pop(0) if self.scenes else "PLAYING | looting a house"
 
     async def switch_mode(self, mode):
         await asyncio.sleep(0.01)

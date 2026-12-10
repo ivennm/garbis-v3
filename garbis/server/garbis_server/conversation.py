@@ -250,6 +250,7 @@ class Turn:
         self.heard_label = ""         # routed turns post their "heard" line once the route is known
         self.look_text = ""           # a follow-up look: the question the vision model gets (with the earlier one)
         self.unaddressed = False      # a follow-up said without "garbis" (FOLLOWUP_MAX_CHAIN)
+        self.limit = 0                # most sentences to speak (0: the usual rules); constant watch comments: 2
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
         self.started_at = time.monotonic()
@@ -287,6 +288,12 @@ class Garbis:
         self.chatty_auto = False                       # chatty was turned on by Garbis himself (§3)
         self.chatty_manual_at = -1e9                   # monotonic: I flipped chatty myself (he holds off auto)
         self.on_switches_changed = on_switches_changed
+        if self.switches.get("constant_watch") and brain.mode != config.WATCH_MODE:
+            self.switches["constant_watch"] = False     # saved mid-switch (a crash): watch needs locked in
+        self.chatty_busy_at = -1e9                    # monotonic: last fight / help ask (chatty auto-off, watch.py)
+        self.watch_took_mode: Optional[str] = None     # the mode constant watch switched away from (back when off)
+        self._watch_mode_task: Optional[asyncio.Task] = None
+        self.watch_quiet_until = 0.0                   # monotonic: "garbis, quiet" pauses constant watch comments
         self._learn_timer: Optional[asyncio.Task] = None
         self.guest_search: Optional[str] = None        # a guest's question waiting for my yes/no
         self.guest_search_until = 0.0                  # monotonic; the yes/no window
@@ -373,7 +380,9 @@ class Garbis:
         return {**self.switches, "chatty_auto": self.chatty_auto}
 
     def set_switch(self, name: str, on: bool, by: str = "app") -> bool:
-        """Flips a stackable mode. `by`: "app" (a button), "voice", or "auto" (Garbis himself, silently: chatty).
+        """Flips a stackable mode. `by`: "app" (a button), "voice", "mode" (locking out ends constant watch), "auto"
+        (Garbis himself, silently: chatty) or "help" ("garbis, I need help here": chatty on even right after I
+        turned it off, and off again by itself once it's calm).
         Every app gets the new state; it's saved. Returns False for an unknown switch."""
         if name not in self.switches:
             log.warning("unknown switch %r", name)
@@ -383,15 +392,27 @@ class Garbis:
         changed = self.switches[name] != on
         self.switches[name] = on
         if name == "chatty":
-            self.chatty_auto = on and by == "auto"
-            if by != "auto":
+            self.chatty_auto = on and by in ("auto", "help")    # "help": I asked for help; he turns it off later
+            if by not in ("auto", "help"):
                 self.chatty_manual_at = time.monotonic()
         if changed:
             log.info("%s %s (%s)", name.replace("_", " "), "on" if on else "off", by)
             if self.on_switches_changed:
                 self.on_switches_changed()
         self.post({"type": "switches", **self._switches_msg()})
+        if changed and name == "constant_watch":
+            self._watch_mode(on)
         return True
+
+    def _watch_mode(self, on: bool):
+        """Constant watch runs in locked in (config.WATCH_MODE, phase 4): on switches to it, off switches back."""
+        if on and self.brain.mode != config.WATCH_MODE:
+            self.watch_took_mode = self.brain.mode
+            self._watch_mode_task = self._spawn(self.set_mode(config.WATCH_MODE))
+        elif not on and self.watch_took_mode:
+            back, self.watch_took_mode = self.watch_took_mode, None
+            if self.brain.mode == config.WATCH_MODE:
+                self._watch_mode_task = self._spawn(self.set_mode(back))
 
     def on_screen(self, request_id: int, jpeg: bytes):
         self.screenshot, self.screenshot_at = jpeg, time.monotonic()
@@ -665,6 +686,15 @@ class Garbis:
             return
 
         owner = self._owner_spoke("mic", who)              # yes/no answers below: only mine
+        if ev.source == "mic" and owner and not kind and called(address):
+            calm = commands.chatty_phrase(text)
+            if calm is True:                             # "garbis, I need help here": chatty on, silently; he answers
+                self.chatty_busy_at = time.monotonic()
+                address = "direct"                       # clearly for him, even with "garbis" up front
+                if not self.switches.get("chatty"):
+                    self.set_switch("chatty", True, by="help")
+            elif calm is False and self.switches.get("chatty"):
+                kind = "switch:chatty:off"               # "garbis, chill out": chatty off, said like the switch
         if ev.source == "mic" and owner and not kind and self.moderator and self.moderator.awaiting():
             yes = answer_of(text)                    # "should I ban them?" -> "yes" / "no", no "garbis" needed
             if yes is not None:
@@ -690,6 +720,8 @@ class Garbis:
                 # ---- Garbis is busy (thinking or talking) ----
                 if config.INTERRUPTIONS_ENABLED and is_stop(text):
                     self._heard("mic", text, "stop")
+                    if turn.event and turn.label == "callout":
+                        self.watch_quiet_until = time.monotonic() + config.WATCH_QUIET_S   # no more for a bit
                     await self._cancel_turn()
                     self._end_conversation()       # 2026-12-09: was a fresh window, so he answered the next remark
                     self.ui.set_state("idle")
@@ -714,6 +746,12 @@ class Garbis:
             if kind:
                 self._heard("mic", text, "command", who)
                 self._spawn(self._run_command(kind, text, who))
+            elif self.switches.get("constant_watch") and called(address) and commands.watch_quiet(text):
+                # "garbis, quiet" / "garbis stop" while he's watching: no comments for a few minutes (watch stays on)
+                self._heard("mic", text, "quiet")
+                self._end_conversation()
+                self.watch_quiet_until = time.monotonic() + config.WATCH_QUIET_S
+                self._spawn(self.say([self._mode_line(config.WATCH_QUIET_LINES)]))
             elif (address is not None or in_followup) and config.INTERRUPTIONS_ENABLED and is_stop(text):
                 self._heard("mic", text, "stop")             # "garbis stop" after he finished: quiet, not "Stopped."
                 self._end_conversation()
@@ -846,6 +884,9 @@ class Garbis:
         elif kind.startswith("switch:"):
             _, name, state = kind.split(":")
             self.set_switch(name, state == "on", by="voice")
+            task = self._watch_mode_task
+            if name == "constant_watch" and task is not None and not task.done():
+                await asyncio.wait([task])               # "Locking in, sir." first, then "Constant watch on."
             await self.say([self._mode_line(config.SWITCH_LINES[(name, state == "on")])])
         elif kind.startswith("mode_"):
             await self.set_mode(kind.removeprefix("mode_"))
@@ -1002,6 +1043,13 @@ class Garbis:
         turn = self._start_turn(prompt, "mic", event=True)
         await asyncio.wait([turn.task])
 
+    async def watch_comment(self, prompt: str):
+        """Constant watch (watch.py): one short line about the game. Like a thank-you: not remembered, no follow-up
+        window, logged as [callout]."""
+        turn = self._start_turn(prompt, "mic", event=True, label="callout")
+        turn.limit = config.WATCH_COMMENT_MAX_SENTENCES
+        await asyncio.wait([turn.task])
+
     async def viewer_reply(self, prompt: str):
         """A viewer's "@garbis reply: ..." (viewers.py), answered out loud. Like a thank-you (not remembered, no
         follow-up window), but every sentence goes through the word filter. Waits until he's done."""
@@ -1020,13 +1068,18 @@ class Garbis:
         if mode == self.brain.mode:
             self._post_mode()
             return
+        lines = [config.SWITCHING_LINES[mode]]
+        if mode != config.WATCH_MODE and self.switches.get("constant_watch"):
+            self.watch_took_mode = None                  # I locked out myself: watch goes off, mode stays mine
+            self.set_switch("constant_watch", False, by="mode")
+            lines.append(config.WATCH_MODE_OFF_LINE)
         old = self.brain.mode
         self.mode_status = "loading"
         self.brain.mode = mode                   # so the badge shows the target model while loading
         self._post_mode()
         log.info("switching mode %s -> %s", old, mode)
         try:
-            await asyncio.gather(self.say([config.SWITCHING_LINES[mode]]), self.brain.switch_mode(mode))
+            await asyncio.gather(self.say(lines), self.brain.switch_mode(mode))
         except Exception as e:
             log.warning("mode switch to %s failed: %s", mode, e)
             self.brain.mode = old
@@ -1143,7 +1196,9 @@ class Garbis:
                             turn.t_first_text = time.monotonic()
                         await sentences.put(s)
             else:
-                if turn.event:
+                if turn.limit:
+                    limit = turn.limit
+                elif turn.event:
                     limit = config.CONTEXT_REPLY_MAX_SENTENCES
                 elif turn.long:
                     limit = config.LONG_REPLY_MAX_SENTENCES
@@ -1239,6 +1294,8 @@ class Garbis:
                         window = config.FOLLOWUP_AFTER_QUESTION_S if asked else config.FOLLOWUP_SECONDS
                     if turn.source == "mic":
                         self.followup_chain = self.followup_chain + 1 if turn.unaddressed else 0
+                    if self.switches.get("chatty"):
+                        window *= config.CHATTY_FOLLOWUP_X   # chatty: keep talking without "garbis" a bit longer
                     if self.followup_chain >= config.FOLLOWUP_MAX_CHAIN and not asked:
                         window = 0.0          # enough replies to things not said to him; "garbis" starts again
                     self.last_reply_question = asked

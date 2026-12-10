@@ -124,6 +124,25 @@ def longterm_command(phrase: str) -> Optional[str]:
     return None
 
 
+def watch_quiet(text: str) -> bool:
+    """ "garbis, quiet" / "garbis, shh" / "garbis stop" / "be quiet garbis": while constant watch is on, a pause."""
+    words = [w for w in _phrase(text).split() if w not in ("garbis", "hey", "ok", "okay", "please", "now", "for", "a",
+                                                           "bit", "while", "little", "dude", "bro", "man")]
+    bare = " ".join(words)
+    return bare in config.STOP_PHRASES or bare in config.WATCH_QUIET_PHRASES
+
+
+def chatty_phrase(text: str) -> Optional[bool]:
+    """Chatty mode by himself (BIG_UPDATE_PLAN.md §3): True for "garbis, I need help here" / "talk me through this",
+    False for "garbis, chill out" / "less talking", else None."""
+    bare = f" {_phrase(text).replace(chr(39), '')} "
+    if any(f" {p.replace(chr(39), '')} " in bare for p in config.CHATTY_CALM_PHRASES):
+        return False
+    if any(f" {p.replace(chr(39), '')} " in bare for p in config.CHATTY_HELP_PHRASES):
+        return True
+    return None
+
+
 def twitch_chat(bare: str) -> bool:
     """ "chat" said as the Twitch chat, not the verb: "what's the chat about" yes, "let's chat about it" no."""
     words = bare.split()

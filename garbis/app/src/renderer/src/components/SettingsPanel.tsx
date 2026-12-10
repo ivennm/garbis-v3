@@ -255,7 +255,7 @@ export default function SettingsPanel() {
             disabled={!canToggle}
             onChange={() => controller.toggleSwitch('constant_watch')}
           />
-          Constant watch <span className="hint">(he keeps watching your game and calls things out; needs screen vision)</span>
+          Constant watch <span className="hint">(he keeps watching your game and comments now and then; switches to Locked in, needs screen vision)</span>
         </label>
         <label className="check">
           <input

@@ -105,6 +105,23 @@ class Brain:
         except Exception as e:
             log.warning("brain: couldn't unload other models (%s)", e)
 
+    def vision_fits(self) -> bool:
+        """The talking model and the vision model stay loaded together (config.VRAM_BUDGET_GB): constant watch only
+        looks then, so a scene look never unloads the model I'm talking to."""
+        talk, vision = self.vram_gb.get(_full_name(self.model)), self.vram_gb.get(_full_name(config.VISION_MODEL))
+        return talk is not None and vision is not None and talk + vision <= config.VRAM_BUDGET_GB
+
+    async def scene(self, image: bytes) -> str:
+        """Constant watch (watch.py): "STATE | what's happening" for a JPEG of the screen. Its own short prompt,
+        no memory; nothing is remembered."""
+        await self.only_loaded(config.VISION_MODEL)      # keeps the talking model (vision_fits)
+        reply = await self.client.chat(
+            model=config.VISION_MODEL, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
+            messages=[{"role": "user", "content": config.SCENE_PROMPT, "images": [base64.b64encode(image).decode()]}],
+            options=dict(config.VISION_OPTIONS, num_predict=30, temperature=0.2),
+        )
+        return reply["message"]["content"]
+
     async def warmup(self):
         """Loads the current model into video memory (an empty generate), alone."""
         await self.only_loaded(self.model)

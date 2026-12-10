@@ -31,6 +31,7 @@ from .tts import Voice
 from .twitch import ChatReader, Twitch
 from .viewers import Viewers
 from .voices import Voices
+from .watch import Watcher
 
 log = logging.getLogger("garbis")
 
@@ -91,6 +92,8 @@ class Server:
         self.chat.on_event = self.announcer.push
         self._spawn(self.announcer.run())
         self._spawn(self.garbis.watchdog())
+        self.watcher = Watcher(self.garbis, has_app=lambda: self.sessions.active is not None)   # constant watch
+        self._spawn(self.watcher.run())
         self.moderator = Moderator(
             self.twitch, self.brain, self.garbis, has_app=lambda: self.sessions.active is not None,
             path=config.DATA_DIR / FLAGS_FILE, auto_ban=state.get("auto_ban", config.MOD_DEFAULT_AUTO_BAN),

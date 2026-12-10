@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { controller } from './controller'
 import { installWebBridge, unlockAudioOnGesture } from './web/bridge'
+import PullToRefresh from './web/PullToRefresh'
 import './styles.css'
 
 installWebBridge()
@@ -34,5 +35,6 @@ function Start() {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Start />
+    <PullToRefresh />
   </StrictMode>
 )

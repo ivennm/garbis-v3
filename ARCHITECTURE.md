@@ -384,7 +384,18 @@ Every chat message (the word filter's hidden ones too) goes to `Moderator.on_cha
 - **Garbis's own state**, not per device: `Garbis.switches`, saved in `state.json` (`switches`), sent in `welcome` and as `switches` to every app on each change. Buttons: corner controls (monitor = constant watch, two bubbles = chatty, with a yellow dot when Garbis turned it on himself), tray checkboxes, a Modes section in settings (instant, not Apply).
 - **By voice:** "garbis, constant watch on/off", "garbis, chatty mode (on/off)" (`SWITCH_PHRASES`; mic, "garbis", my voice), with a short spoken line. Buttons are silent.
 - **Auto (chatty):** `set_switch(..., by="auto")` turns it on/off without a word; after I flip it myself he leaves it alone for `CHATTY_MANUAL_HOLD_S` (10 min).
-- Constant watch turns screen vision on in the desktop app if it was off.
+- Constant watch turns screen vision on in the desktop app if it was off, and switches the brain to locked in (`WATCH_MODE`; its model and the vision model fit together on the 3060). Turning it off goes back to the mode it took over from; locking out while it's on turns it off ("Constant watch needs locked in").
+
+## 8i. Constant watch and chatty, phase 6-7 (added 2026-12-10)
+
+- `watch.py` `Watcher` runs in the background (main.py). With constant watch on, an app connected, locked in and a screenshot under `SCENE_MAX_AGE_S` old, every `SCENE_EVERY_S` (15 s; 10 s in chatty) it shrinks the latest screenshot to 1280 px (Pillow) and asks the vision model (`brain.scene`, `SCENE_PROMPT`, ~1.2 s) for `STATE | what's happening`: MENU, PLAYING, FIGHT, WIN, DEAD or OTHER. Only when `brain.vision_fits()`, so a look never unloads the talking model.
+- **Comments** (`Garbis.watch_comment`: an event turn, not remembered, no follow-up window, logged as `callout`, max 2 sentences, through the talking model with `WATCH_COMMENT_PROMPT`):
+  - **Events** skip the cooldown: going from PLAYING/FIGHT to WIN or DEAD (`WATCH_EVENT_PROMPTS`). They wait at most `WATCH_EVENT_WAIT_S` for a quiet moment, then they're stale.
+  - **Filler** waits `FILLER_MIN_S`–`FILLER_MAX_S` (1–10 min, random) or `FILLER_CHATTY_S` (20 s) in chatty. A fight that just ended brings the next one closer. Never on MENU/OTHER.
+  - Never while I talk, while he talks, inside a follow-up window, while a yes/no is pending or a voice is being learned.
+- **Quiet**: "garbis, quiet" / "garbis, shh" / "garbis stop" while watching (`commands.watch_quiet`), or stopping a comment, pauses comments for `WATCH_QUIET_S` (5 min). Watch stays on.
+- **Chatty by himself**: `CHATTY_FIGHT_LOOKS` (3) FIGHT looks in a row turn it on (`by="auto"`, silent, not within 10 min of my own off). "garbis, I need help here" (`CHATTY_HELP_PHRASES`) turns it on even then (`by="help"`) and he answers the question. Either kind goes off by itself after `CHATTY_CALM_S` (3 min) without a fight or a help ask. "garbis, chill out" (`CHATTY_CALM_PHRASES`) turns it off like the switch. Chatty also makes follow-up windows 1.5× longer.
+- Not yet: the Fortnite HUD reader (health, shield, heals, storm: phases 3/5) and teammates (phase 8).
 
 ## 8h. Permanent memory (added 2026-12-10)
 

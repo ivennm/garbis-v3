@@ -832,3 +832,54 @@ LONGTERM_TOO_MANY_LINE = "That matches a lot of things I remember. Be more speci
 LONGTERM_VOICE_FACT = "{name} is someone I know; you know their voice"    # added when you learn a friend's voice
 LONGTERM_GAME_FACT = "I play {game} on stream"                           # added when you set the Twitch game
 LONGTERM_FAILED_LINE = "My brain didn't answer, try that again."
+
+# =========================
+# CONSTANT WATCH (2026-12-10, watch.py, BIG_UPDATE_PLAN.md §2 / phase 6): a scene look every few seconds on the
+# screenshots the app already sends, a quick comment now and then, right away for a win or a death.
+# The Fortnite HUD callouts (health, shield, heals, storm) come later (phase 3/5: needs real screenshots).
+# =========================
+WATCH_MODE = "high"                # constant watch runs in locked in: its model + the vision model fit together on
+                                   # the RTX 3060 (phase 4); regular's 8B doesn't. Turning watch on locks in, off goes back.
+WATCH_MODE_OFF_LINE = "Constant watch needs locked in, so it's off now."
+SCENE_EVERY_S = 15                 # a scene look this often (~1.2 s of GPU at 1280 px)
+SCENE_EVERY_CHATTY_S = 10
+SCENE_WIDTH = 1280                 # the app's 1920 px screenshot is shrunk to this first
+SCENE_MAX_AGE_S = 12               # an older screenshot isn't "now" (the app sends one every 5 s)
+# 2026-12-10: "Answer in this form: STATE | ..." got the template copied back ("STATE | PLAYING (in a match...)");
+# an example line fixed it.
+SCENE_PROMPT = (
+    "This is a live screenshot of my screen. Reply with ONE line: a state word, then \" | \", then what's happening "
+    "in under 12 words. Examples:\nFIGHT | building a ramp while an enemy shoots at me\nMENU | in the Fortnite "
+    "lobby picking a skin\nOTHER | a web browser with YouTube open\n\nState words: MENU (menus, lobby, loading, "
+    "queue, settings, map screen), PLAYING (in a match and calm: looting, moving, driving, healing), FIGHT (shooting, "
+    "building, being shot), WIN (victory screen), DEAD (eliminated, death screen, spectating), OTHER (not a game: "
+    "desktop, browser, video, test pattern, chat app).")
+SCENE_STATES = ("MENU", "PLAYING", "FIGHT", "WIN", "DEAD", "OTHER")
+SCENE_QUIET = ("MENU", "OTHER")    # no comments on these
+# Filler comments wait for these gaps; events (a win, a death) don't wait (BIG_UPDATE_PLAN.md §2.3).
+FILLER_MIN_S = 60                  # normal: one comment every 1-10 minutes...
+FILLER_MAX_S = 600
+FILLER_CHATTY_S = 20               # ...chatty: about every 20 s
+WATCH_QUIET_S = 300                # "garbis, quiet" (or stopping a callout) pauses comments this long
+WATCH_COMMENT_MAX_SENTENCES = 2    # the splitter makes "Victory! Well done, sir." two; a third gets cut
+WATCH_EVENT_WAIT_S = 3             # an event comment waits this long for me / him to stop talking, then it's stale
+WATCH_COMMENT_PROMPT = ("[Constant watch: you glance at my screen while I play. What's going on: {scene}. Say ONE "
+                        "short, natural line to me about it, like a friend watching me play: react, tease or hype, "
+                        "don't describe the screen. Under 12 words.]")
+WATCH_EVENT_PROMPTS = {
+    "WIN": "[Constant watch: I just won! What's on screen: {scene}. Celebrate in ONE short line, under 10 words.]",
+    "DEAD": ("[Constant watch: I just got eliminated. What's on screen: {scene}. ONE short line to cheer me up or "
+             "tease me gently, under 10 words.]"),
+}
+WATCH_QUIET_PHRASES = ("shh", "shhh", "shush", "sh", "quiet down", "stay quiet", "keep quiet", "no comments",
+                       "stop commenting", "stop the comments", "zip it")
+WATCH_QUIET_LINES = {"low": "Okay, quiet for a few minutes. Beep.", "high": "Understood. I'll keep quiet for a bit."}
+
+# Chatty mode, switched by Garbis himself (BIG_UPDATE_PLAN.md §3 / phase 7)
+CHATTY_HELP_PHRASES = ("i need help", "need some help", "help me out", "help me here", "help me with this",
+                       "talk me through", "coach me", "walk me through this", "i need you here", "back me up")
+CHATTY_CALM_PHRASES = ("less talking", "talk less", "chill out", "quiet down", "calm down", "tone it down",
+                       "not so much talking")
+CHATTY_FIGHT_LOOKS = 3             # this many FIGHT scene looks in a row: chatty on, by himself
+CHATTY_CALM_S = 180                # chatty he turned on goes off after this long without a fight or a help ask
+CHATTY_FOLLOWUP_X = 1.5            # chatty: longer follow-up windows (you can keep talking without "garbis")
