@@ -36,3 +36,6 @@ garbis/app/dist/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# browser build of the app (npm run build:web)
+garbis/server/static/web/

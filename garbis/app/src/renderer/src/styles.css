@@ -466,3 +466,24 @@ button {
   font-variant-numeric: tabular-nums;
   padding-bottom: 4px;
 }
+
+/* ---------- browser build (web.tsx) ---------- */
+
+.web-start {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+
+.web-start button {
+  background: #0077aa;
+  border: 0;
+  font-size: 18px;
+  padding: 14px 28px;
+  border-radius: 10px;
+}

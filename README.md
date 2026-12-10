@@ -98,6 +98,17 @@ The Mac build is ad-hoc signed (no Apple certificate), so macOS may ask for the 
 
 **Desktop audio fallback (Mac):** if system audio capture won't work, install [BlackHole](https://existential.audio/blackhole/) (2ch). Make a Multi-Output Device in Audio MIDI Setup (your speakers/headphones + BlackHole) and use it as the system output. Then pick **BlackHole 2ch** as the desktop audio **Source** in Garbis's settings.
 
+## 2b. Use Garbis from a browser (phone, laptop)
+
+No install: open **https://mc-server.tailc7ae2e.ts.net:10000** on any device signed in to Tailscale, tap **Tap to start Garbis**, allow the mic, and enter the token (`GARBIS_TOKEN` from `server/.env`) once. On a phone, Share → **Add to Home Screen** makes it open like an app. It takes over from the desktop app like any other device. Desktop audio and screen vision only work in the desktop app.
+
+Setup on mc-server (once):
+```bash
+cd garbis/app && npm install && npm run build:web     # builds into server/static/web/
+sudo tailscale serve --bg --https=10000 http://127.0.0.1:8765   # tailnet only; 443 is Memories, 8443 is Crafty
+```
+After changing anything in `garbis/app/src/renderer`, run `npm run build:web` again (no server restart needed).
+
 ## 3. Troubleshooting
 
 | Problem | Check |

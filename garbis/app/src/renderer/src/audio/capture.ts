@@ -16,11 +16,13 @@ export interface MicOptions {
 }
 
 let contextPromise: Promise<AudioContext> | null = null
+/** Set once a 16 kHz context couldn't take a mic stream (Firefox): use the device rate, the worklet resamples. */
+let nativeRate = false
 
 function captureContext(): Promise<AudioContext> {
   if (!contextPromise) {
     contextPromise = (async () => {
-      const ctx = new AudioContext({ sampleRate: 16000 })
+      const ctx = nativeRate ? new AudioContext() : new AudioContext({ sampleRate: 16000 })
       const url = URL.createObjectURL(new Blob([workletSource], { type: 'text/javascript' }))
       try {
         await ctx.audioWorklet.addModule(url)
@@ -41,9 +43,19 @@ export async function capture(
   onFrame: (pcm: ArrayBuffer) => void,
   onLevel: (peak: number) => void
 ): Promise<Capture> {
-  const ctx = await captureContext()
-  if (ctx.state === 'suspended') await ctx.resume()
-  const source = ctx.createMediaStreamSource(stream)
+  let ctx = await captureContext()
+  let source: MediaStreamAudioSourceNode
+  try {
+    source = ctx.createMediaStreamSource(stream)
+  } catch (e) {
+    if (nativeRate) throw e
+    nativeRate = true
+    contextPromise = null
+    void ctx.close()
+    ctx = await captureContext()
+    source = ctx.createMediaStreamSource(stream)
+  }
+  if (ctx.state === 'suspended') void ctx.resume() // a browser may wait for a tap (web/bridge.ts resumes it)
   const node = new AudioWorkletNode(ctx, 'pcm16k')
   const sink = ctx.createGain()
   sink.gain.value = 0 // keeps the worklet pulled by the graph without playing anything

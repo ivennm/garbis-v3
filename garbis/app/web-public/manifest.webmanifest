@@ -1,0 +1,10 @@
+{
+  "name": "Garbis",
+  "short_name": "Garbis",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#1e1e2f",
+  "theme_color": "#1e1e2f",
+  "icons": [{ "src": "/web/icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }]
+}

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { Settings, UpdateStatus } from '../../../shared/types'
 import { controller } from '../controller'
+import { IS_WEB } from '../platform'
 import { useGarbis } from '../state/store'
 
 interface Devices {
@@ -224,53 +225,57 @@ export default function SettingsPanel() {
         </label>
       </section>
 
-      <section>
-        <h2>Desktop audio (guests)</h2>
-        <label className="check">
-          <input type="checkbox" checked={draft.desktopAudio} onChange={(e) => set('desktopAudio', e.target.checked)} />
-          Garbis hears desktop audio <span className="hint">(calls, streams, videos; guests need "garbis")</span>
-        </label>
-        <label>
-          Source
-          <select
-            value={draft.desktopDeviceId}
-            disabled={!draft.desktopAudio}
-            onChange={(e) => set('desktopDeviceId', e.target.value)}
-          >
-            <option value="">System audio</option>
-            <MissingOption id={draft.desktopDeviceId} list={devices.inputs} />
-            {devices.inputs.map((d) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || 'Input device'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="meter" aria-label="desktop audio level">
-          <div style={{ width: `${Math.min(100, desktopLevel * 140)}%` }} />
-        </div>
-        {draft.desktopAudio && desktopError && <p className="hint error">{desktopError}</p>}
-        {draft.desktopAudio && !desktopError && (
-          <p className="hint">
-            {desktopLive
-              ? 'Listening. The meter moves when something plays (it stays still while Garbis talks).'
-              : 'Starting…'}
-          </p>
-        )}
-      </section>
+      {!IS_WEB && (
+        <>
+          <section>
+            <h2>Desktop audio (guests)</h2>
+            <label className="check">
+              <input type="checkbox" checked={draft.desktopAudio} onChange={(e) => set('desktopAudio', e.target.checked)} />
+              Garbis hears desktop audio <span className="hint">(calls, streams, videos; guests need "garbis")</span>
+            </label>
+            <label>
+              Source
+              <select
+                value={draft.desktopDeviceId}
+                disabled={!draft.desktopAudio}
+                onChange={(e) => set('desktopDeviceId', e.target.value)}
+              >
+                <option value="">System audio</option>
+                <MissingOption id={draft.desktopDeviceId} list={devices.inputs} />
+                {devices.inputs.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || 'Input device'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="meter" aria-label="desktop audio level">
+              <div style={{ width: `${Math.min(100, desktopLevel * 140)}%` }} />
+            </div>
+            {draft.desktopAudio && desktopError && <p className="hint error">{desktopError}</p>}
+            {draft.desktopAudio && !desktopError && (
+              <p className="hint">
+                {desktopLive
+                  ? 'Listening. The meter moves when something plays (it stays still while Garbis talks).'
+                  : 'Starting…'}
+              </p>
+            )}
+          </section>
 
-      <section>
-        <h2>Screen vision</h2>
-        <label className="check">
-          <input type="checkbox" checked={draft.screenVision} onChange={(e) => set('screenVision', e.target.checked)} />
-          Garbis can see my main monitor{' '}
-          <span className="hint">
-            (a screenshot every 5 s, kept only in the server's memory; he looks only when you ask, like "what am I
-            looking at?")
-          </span>
-        </label>
-        {draft.screenVision && screenError && <p className="hint error">{screenError}</p>}
-      </section>
+          <section>
+            <h2>Screen vision</h2>
+            <label className="check">
+              <input type="checkbox" checked={draft.screenVision} onChange={(e) => set('screenVision', e.target.checked)} />
+              Garbis can see my main monitor{' '}
+              <span className="hint">
+                (a screenshot every 5 s, kept only in the server's memory; he looks only when you ask, like "what am I
+                looking at?")
+              </span>
+            </label>
+            {draft.screenVision && screenError && <p className="hint error">{screenError}</p>}
+          </section>
+        </>
+      )}
 
       <section>
         <h2>Voice</h2>
@@ -299,19 +304,23 @@ export default function SettingsPanel() {
         </label>
       </section>
 
-      <section>
-        <h2>Window</h2>
-        <label className="check">
-          <input type="checkbox" checked={draft.alwaysOnTop} onChange={(e) => set('alwaysOnTop', e.target.checked)} />
-          Always on top
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={draft.startInTray} onChange={(e) => set('startInTray', e.target.checked)} />
-          Start in the tray <span className="hint">(closing the window always keeps Garbis listening in the tray)</span>
-        </label>
-      </section>
+      {!IS_WEB && (
+        <>
+          <section>
+            <h2>Window</h2>
+            <label className="check">
+              <input type="checkbox" checked={draft.alwaysOnTop} onChange={(e) => set('alwaysOnTop', e.target.checked)} />
+              Always on top
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={draft.startInTray} onChange={(e) => set('startInTray', e.target.checked)} />
+              Start in the tray <span className="hint">(closing the window always keeps Garbis listening in the tray)</span>
+            </label>
+          </section>
 
-      <UpdatesSection />
+          <UpdatesSection />
+        </>
+      )}
 
       <div className="actions">
         <button type="button" disabled={!dirty} onClick={() => void save()}>

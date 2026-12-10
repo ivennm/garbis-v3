@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { MODE_LABEL } from '../../../shared/types'
 import { controller } from '../controller'
+import { IS_WEB } from '../platform'
 import { useGarbis } from '../state/store'
 
 const CONN_LABEL = {
@@ -124,30 +125,34 @@ export default function Controls() {
       >
         <MicIcon muted={muted} />
       </button>
-      <button
-        className={`icon ${desktopOn && desktopError ? 'icon-on' : desktopLive ? 'icon-live' : ''}`}
-        onClick={() => void controller.toggleDesktop()}
-        title={
-          !desktopOn
-            ? 'Desktop audio off: click so Garbis hears guests'
-            : (desktopError ?? (desktopLive ? 'Hearing desktop audio (guests): click to stop' : 'Starting desktop audio…'))
-        }
-        aria-pressed={desktopOn}
-      >
-        <SpeakerIcon off={!desktopOn} />
-      </button>
-      <button
-        className={`icon ${screenOn && screenError ? 'icon-on' : screenOn && screenLive ? 'icon-live' : ''}`}
-        onClick={() => void controller.toggleScreen()}
-        title={
-          !screenOn
-            ? 'Screen vision off: click so Garbis can look at your main monitor when you ask'
-            : (screenError ?? 'Garbis can see your main monitor (he looks only when you ask): click to stop')
-        }
-        aria-pressed={screenOn}
-      >
-        <EyeIcon off={!screenOn} />
-      </button>
+      {!IS_WEB && (
+        <>
+        <button
+          className={`icon ${desktopOn && desktopError ? 'icon-on' : desktopLive ? 'icon-live' : ''}`}
+          onClick={() => void controller.toggleDesktop()}
+          title={
+            !desktopOn
+              ? 'Desktop audio off: click so Garbis hears guests'
+              : (desktopError ?? (desktopLive ? 'Hearing desktop audio (guests): click to stop' : 'Starting desktop audio…'))
+          }
+          aria-pressed={desktopOn}
+        >
+          <SpeakerIcon off={!desktopOn} />
+        </button>
+        <button
+          className={`icon ${screenOn && screenError ? 'icon-on' : screenOn && screenLive ? 'icon-live' : ''}`}
+          onClick={() => void controller.toggleScreen()}
+          title={
+            !screenOn
+              ? 'Screen vision off: click so Garbis can look at your main monitor when you ask'
+              : (screenError ?? 'Garbis can see your main monitor (he looks only when you ask): click to stop')
+          }
+          aria-pressed={screenOn}
+        >
+          <EyeIcon off={!screenOn} />
+        </button>
+        </>
+      )}
       <button
         className={`icon ${chatOn ? '' : 'icon-on'}`}
         onClick={() => void controller.toggleChat()}

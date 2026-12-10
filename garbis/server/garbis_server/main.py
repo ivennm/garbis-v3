@@ -11,7 +11,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import PROTOCOL_VERSION, __version__, config, store
 from .brain import Brain
@@ -32,8 +33,10 @@ from .viewers import Viewers
 log = logging.getLogger("garbis")
 
 STATIC = config.SERVER_DIR / "static"
+WEB = STATIC / "web"                  # browser build of the app: cd app && npm run build:web
 STATE_FILE = "state.json"
 MEMORY_FILE = "memory.json"
+STARTUP_WARM_S = 45                # longest startup waits for Ollama before opening for apps
 UPDATES_DIR = "updates"            # app installers + latest*.yml, filled by tools/pull_release.sh
 
 
@@ -62,10 +65,11 @@ class Server:
         self.brain = Brain(self.memory, mode=state.get("mode", config.DEFAULT_MODE))
 
         try:                                                        # 3. LLM warm + cached
-            await self.brain.warmup()
-            await self.brain.reprime()
+            # Bounded (2026-12-10): with the brain PC off, each Ollama connect waited ~2 min on TCP retries,
+            # so the server (and the web page) stayed down ~5 min. Warm-up happens on the first turn anyway.
+            await asyncio.wait_for(self._warm_brain(), STARTUP_WARM_S)
         except Exception as e:
-            log.warning("Ollama isn't answering (%s); Garbis will say so until it is", e)
+            log.warning("Ollama isn't answering (%s); Garbis will say so until it is", e or type(e).__name__)
 
         self.garbis = Garbis(
             RemoteUI(self.sessions.post), self.brain, Voice(), RemotePlayer(self.sessions.post),
@@ -99,6 +103,10 @@ class Server:
         self.transcript.started(__version__, self.brain.mode)
         log.info("Garbis server %s ready on %s:%d (%s mode, whisper on %s)",
                  __version__, config.HOST, config.PORT, self.brain.mode, self.stt.device)
+
+    async def _warm_brain(self):
+        await self.brain.warmup()
+        await self.brain.reprime()
 
     async def stop(self):
         for t in list(self._bg):
@@ -169,6 +177,19 @@ async def health():
         "twitch_chat": server.chat.connected,
         "chat_messages_5min": len(server.chat.since(300)),
     }
+
+
+@app.get("/")
+async def web_app():
+    """The app in a browser (2026-12-10), for the phone and laptop over Tailscale HTTPS (tailscale serve).
+    The page holds no secrets: it asks for GARBIS_TOKEN once and keeps it in the browser."""
+    page = WEB / "web.html"
+    if not page.is_file():
+        return PlainTextResponse("Web app not built: cd garbis/app && npm run build:web", status_code=503)
+    return FileResponse(page, headers={"Cache-Control": "no-store"})
+
+
+app.mount("/web", StaticFiles(directory=WEB, check_dir=False), name="web")
 
 
 @app.get("/test")

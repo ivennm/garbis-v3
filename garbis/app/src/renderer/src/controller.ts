@@ -12,6 +12,7 @@ import { ClipPlayer, WebAudioOut } from './audio/player'
 import { DESKTOP, MIC, PROTOCOL_VERSION, packAudio, packScreen } from './net/protocol'
 import type { Mode, ServerMessage } from './net/protocol'
 import { GarbisSocket } from './net/socket'
+import { IS_WEB } from './platform'
 import { addEntry, addSaid, describe, useGarbis } from './state/store'
 import type { Panel } from './state/store'
 
@@ -366,7 +367,9 @@ class Controller {
       const err = e as DOMException
       const why =
         err.name === 'NotAllowedError'
-          ? 'Mic blocked: allow Garbis in System Settings > Privacy > Microphone'
+          ? IS_WEB
+            ? 'Mic blocked: allow the microphone for this site in the browser, then reload'
+            : 'Mic blocked: allow Garbis in System Settings > Privacy > Microphone'
           : err.name === 'NotFoundError' || err.name === 'OverconstrainedError'
             ? 'Mic not found: pick another one in settings'
             : `Mic error: ${err.message}`

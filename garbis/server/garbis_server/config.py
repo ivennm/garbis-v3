@@ -57,7 +57,8 @@ VOICE_PITCH = "+50Hz"
 # Male edge-tts options: en-US-ChristopherNeural / GuyNeural / EricNeural, en-GB-RyanNeural / ThomasNeural.
 VOICES = {
     "low": {"voice": VOICE, "rate": VOICE_RATE, "pitch": VOICE_PITCH},
-    "high": {"voice": "en-GB-RyanNeural", "rate": "+70%", "pitch": "-10Hz"},
+    # 2026-12-10: was +70% / -10Hz; picked +55% / -7Hz by ear from samples (less robotic, still quick)
+    "high": {"voice": "en-GB-RyanNeural", "rate": "+55%", "pitch": "-7Hz"},
 }
 TTS_BITRATE = 48000            # edge-tts default mp3 is 24 kHz / 48 kbit/s; used to estimate clip length
 

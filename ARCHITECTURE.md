@@ -56,6 +56,7 @@ garbis-v3/
     │   │   ├── search.py           internet search through SearXNG: query, results, context (see §8c)
     │   │   └── transcript.py       daily conversation logs (logs/YYYY-MM-DD.log)
     │   ├── static/test.html        browser test page (mic in, voice out, no Electron)
+    │   ├── static/web/             the app built for browsers (npm run build:web, git-ignored), served at /
     │   ├── data/                   memory.json, state.json, mod_flags.json (git-ignored)
     │   ├── logs/                   one file per day: what you said, his replies, flags and bans (git-ignored)
     │   └── tests/                  pytest
@@ -105,6 +106,7 @@ Whisper must load before Ollama loads a model. Otherwise the 8B fallback can tak
 |---|---|
 | `GET /health` | `{ready, mode, model, stt_device, active_device, version}` |
 | `WS /ws` | the app protocol (§5) |
+| `GET /` · `/web/*` | the app in a browser (§3.7) |
 | `GET /test` | browser test page (§3.6) |
 
 The server binds to `0.0.0.0:8765`, which is only reachable on the LAN or over Tailscale and never port-forwarded. The `hello` message must carry `GARBIS_TOKEN` from the server's `.env`. It's a shared secret that stops anything else on the network from driving Garbis. If `GARBIS_TOKEN` is empty, any device on the network can connect, and the server logs a warning at startup.
@@ -130,6 +132,11 @@ v2's `conversation.py` talks to a `ui` and a `player`. v3 keeps that shape and p
 
 ### 3.6 Browser test page
 `static/test.html` is a single file with no build step. It does mic capture (same AudioWorklet idea as the app), plays clips, and shows state and transcript. It exists so the server can be built and tested before the Electron app.
+
+### 3.7 The app in a browser (2026-12-10)
+For the phone and laptop without installing anything. `app/vite.web.config.mts` builds the same React renderer with `src/renderer/web.html` → `src/web.tsx`, which puts a browser version of `window.garbis` in place (`src/web/bridge.ts`): settings in localStorage, the server is the page's own origin, no tray, updates, desktop audio or screen vision (those controls are hidden via `IS_WEB`). A "Tap to start" screen comes first because browsers keep audio suspended until a tap; every AudioContext is resumed on later taps too. Echo cancellation defaults to on (phone speakers). The token is asked for once (or given as `/#token=…`) and kept in the browser.
+
+Browsers only allow the mic on HTTPS, so it is reached through `tailscale serve --https=10000` (tailnet only, never Funnel): `https://mc-server.tailc7ae2e.ts.net:10000`. Opening it makes that browser the active device, like any app.
 
 Browsers only allow the mic on a **secure origin**. Open it through an SSH tunnel (`ssh -L 8765:localhost:8765 mc-server`, then `http://localhost:8765/test`) or through `tailscale serve` over HTTPS.
 
