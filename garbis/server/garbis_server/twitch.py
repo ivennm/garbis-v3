@@ -16,6 +16,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 HELIX = "https://api.twitch.tv/helix"
 EVENTSUB_WS = "wss://eventsub.wss.twitch.tv/ws"
 CHAT_MAX_CHARS = 500            # Twitch's limit per chat message
+TRUSTED_BADGES = {"broadcaster", "moderator", "vip", "staff", "admin", "global_mod"}
 
 
 class TwitchError(Exception):
@@ -82,16 +84,16 @@ class Twitch:
         r = self.request("broadcaster", "GET", "/clips", params={"id": clip_id})
         return r.ok and bool(r.json().get("data"))
 
-    def send_chat(self, text: str) -> bool:
-        """Posts `text` in the channel's chat as Garbis's bot account."""
+    def send_chat(self, text: str, reply_to: str = "") -> bool:
+        """Posts `text` in the channel's chat as Garbis's bot account. `reply_to`: a chat message id, to post
+        it as a threaded reply to that message ("Replying to @name")."""
         text = " ".join(text.split())[:CHAT_MAX_CHARS]
         if not text:
             return False
-        r = self.request("bot", "POST", "/chat/messages", json={
-            "broadcaster_id": self.user_id("broadcaster"),
-            "sender_id": self.user_id("bot"),
-            "message": text,
-        })
+        body = {"broadcaster_id": self.user_id("broadcaster"), "sender_id": self.user_id("bot"), "message": text}
+        if reply_to:
+            body["reply_parent_message_id"] = reply_to
+        r = self.request("bot", "POST", "/chat/messages", json=body)
         result = (r.json().get("data") or [{}])[0] if r.ok else {}
         if not result.get("is_sent"):
             reason = (result.get("drop_reason") or {}).get("message") or r.text
@@ -99,6 +101,61 @@ class Twitch:
             return False
         log.info("chat: sent: %s", text)
         return True
+
+    def channel_info(self) -> dict:
+        """{"title": ..., "game_name": ..., "game_id": ...} of the channel right now."""
+        r = self.request("broadcaster", "GET", "/channels", params={"broadcaster_id": self.user_id("broadcaster")})
+        data = r.json().get("data") if r.ok else None
+        if not data:
+            raise TwitchError(f"channel info failed ({r.status_code}): {r.text}")
+        return data[0]
+
+    def find_game(self, query: str) -> Optional[dict]:
+        """The category for what you said ("elden ring" -> {"id", "name": "Elden Ring"}), or None.
+        An exact name wins (ignoring case and punctuation); otherwise the closest-sounding name, so whisper's
+        "eldon ring" gets ELDEN RING and not "Elden Ring Demake" (Twitch's top result for it)."""
+        r = self.request("broadcaster", "GET", "/search/categories", params={"query": query, "first": 10})
+        found = (r.json().get("data") or []) if r.ok else []
+        if not found:
+            return None
+        key = lambda s: "".join(c for c in s.lower() if c.isalnum())    # noqa: E731
+        exact = next((g for g in found if key(g["name"]) == key(query)), None)
+        if exact:
+            return exact
+        # closest name wins; ties keep Twitch's order (index tiebreak)
+        return max(enumerate(found), key=lambda ig: (round(SequenceMatcher(None, key(ig[1]["name"]), key(query))
+                                                           .ratio(), 2), -ig[0]))[1]
+
+    def update_channel(self, title: Optional[str] = None, game_id: Optional[str] = None) -> bool:
+        body = {k: v for k, v in (("title", title), ("game_id", game_id)) if v is not None}
+        r = self.request("broadcaster", "PATCH", "/channels",
+                         params={"broadcaster_id": self.user_id("broadcaster")}, json=body)
+        if r.status_code in (200, 204):
+            log.info("channel: updated %s", body)
+            return True
+        log.warning("channel: update failed (%s): %s", r.status_code, r.text)
+        return False
+
+    def ban(self, user_id: str, reason: str = "") -> bool:
+        """Permanent ban as the bot (must be a mod). Twitch also clears their messages from chat."""
+        r = self.request("bot", "POST", "/moderation/bans", params={
+            "broadcaster_id": self.user_id("broadcaster"), "moderator_id": self.user_id("bot"),
+        }, json={"data": {"user_id": user_id, "reason": reason[:500]}})
+        if r.ok or (r.status_code == 400 and "already banned" in r.text.lower()):
+            log.info("mod: banned %s (%s)", user_id, reason)
+            return True
+        log.warning("mod: ban of %s failed (%s): %s", user_id, r.status_code, r.text)
+        return False
+
+    def unban(self, user_id: str) -> bool:
+        r = self.request("bot", "DELETE", "/moderation/bans", params={
+            "broadcaster_id": self.user_id("broadcaster"), "moderator_id": self.user_id("bot"), "user_id": user_id,
+        })
+        if r.status_code in (200, 204):
+            log.info("mod: unbanned %s", user_id)
+            return True
+        log.warning("mod: unban of %s failed (%s): %s", user_id, r.status_code, r.text)
+        return False
 
     def subscribe(self, event_type: str, condition: dict, session_id: str, role: str = "bot", version: str = "1"):
         r = self.request(role, "POST", "/eventsub/subscriptions", json={
@@ -117,6 +174,8 @@ class ChatMessage:
     text: str
     at: float            # time.time()
     mine: bool = False   # sent by the streamer's own account
+    trusted: bool = False   # broadcaster, mod, VIP or staff: never flagged by moderation.py
+    id: str = ""         # Twitch's message id (for threaded replies)
 
 
 @dataclass
@@ -170,6 +229,8 @@ class ChatReader:
     Reads chat and stream events as the bot over one EventSub WebSocket, reconnecting forever.
       recent      the last chat messages (offensive ones are left out, see wordfilter.py)
       on_event    called with a StreamEvent for follows, subs, gift subs, raids and cheers
+      on_any      called with EVERY chat message, filtered ones included (moderation.py)
+      on_message  called with each clean chat message (viewers.py: "@garbis ...")
     """
 
     def __init__(self, twitch: Twitch, on_message: Optional[Callable[[ChatMessage], None]] = None,
@@ -178,6 +239,7 @@ class ChatReader:
         self.twitch = twitch
         self.on_message = on_message
         self.on_event = on_event
+        self.on_any: Optional[Callable[[ChatMessage], None]] = None
         self.recent: deque[ChatMessage] = deque(maxlen=size)
         self.hidden: deque[float] = deque(maxlen=size)   # when filtered messages came in
         self.url = url
@@ -282,7 +344,15 @@ class ChatReader:
             text=(event.get("message") or {}).get("text", ""),
             at=time.time(),
             mine=event.get("chatter_user_id") == self.twitch.user_id("broadcaster"),
+            id=event.get("message_id", ""),
         )
+        badges = {b.get("set_id") for b in event.get("badges") or []}
+        m.trusted = m.mine or bool(badges & TRUSTED_BADGES)
+        if self.on_any:
+            try:
+                self.on_any(m)
+            except Exception:
+                log.exception("chat: on_any failed")
         bits = int((event.get("cheer") or {}).get("bits") or 0)
         if bits:
             self._emit(StreamEvent("bits", m.name, m.user_id, amount=bits, at=m.at))

@@ -20,7 +20,9 @@ const DESKTOP_KEYS: (keyof Settings)[] = ['desktopAudio', 'desktopDeviceId']
 const LEVEL_INTERVAL_MS = 80
 const DESKTOP_RETRY_MS = 5000
 const SCREEN_EVERY_MS = 5000 // "always watching": the server keeps only the latest one, in RAM
-const SCREEN_WIDTH = 768 // reads text fine and keeps the vision model quick (tested 2026-11-20)
+// 2026-12-09: 1920 (the most main/index.ts allows). 768 read big text but missed small things: finding one word
+// in a 1080p grid went 0/5 -> 4/5 with qwen3.5:2b (1280 was no better). ~1.5 s more per look on the RTX 3060.
+const SCREEN_WIDTH = 1920
 
 /** Peak level, pushed to the store at most every LEVEL_INTERVAL_MS (meters don't need 50 updates/s). */
 function levelMeter(key: 'micLevel' | 'desktopLevel'): (peak: number) => void {
@@ -99,6 +101,14 @@ class Controller {
     this.socket?.send({ type: 'mic_muted', muted })
   }
 
+  async toggleChat(): Promise<void> {
+    await this.updateSettings({ chatEnabled: !this.settings.chatEnabled })
+  }
+
+  private sendChatOff(): void {
+    this.socket?.send({ type: 'chat_off', off: !this.settings.chatEnabled })
+  }
+
   setMode(mode: Mode): void {
     this.socket?.send({ type: 'set_mode', mode })
   }
@@ -133,6 +143,9 @@ class Controller {
       case 'toggle-screen':
         await this.toggleScreen()
         break
+      case 'toggle-chat':
+        await this.toggleChat()
+        break
       case 'toggle-transcript':
         await this.togglePanel('transcript')
         break
@@ -149,6 +162,7 @@ class Controller {
       muted: s.muted,
       desktopAudio: s.settings?.desktopAudio ?? false,
       screenVision: s.settings?.screenVision ?? false,
+      chatEnabled: s.settings?.chatEnabled ?? true,
       transcriptOpen: s.panel === 'transcript'
     }
     const key = JSON.stringify(state)
@@ -172,6 +186,7 @@ class Controller {
     if (DESKTOP_KEYS.some(changed)) await this.restartDesktop()
     if (changed('volume')) this.out.setVolume(this.settings.volume)
     if (changed('outputDeviceId')) await this.applyOutputDevice()
+    if (changed('chatEnabled')) this.sendChatOff()
   }
 
   // ---- connection ----
@@ -206,6 +221,7 @@ class Controller {
       case 'welcome':
         useGarbis.setState({ mode: m.mode, modeStatus: m.mode_status, model: m.model })
         this.socket?.send({ type: 'mic_muted', muted: useGarbis.getState().muted })
+        this.sendChatOff()
         break
       case 'session':
         useGarbis.setState({ active: m.active, activeDevice: m.active_device })
@@ -230,6 +246,9 @@ class Controller {
         break
       case 'mode':
         useGarbis.setState({ mode: m.mode, modeStatus: m.status, model: m.model })
+        break
+      case 'chat_off': // switched by voice: save it so the button, tray and next connect agree
+        if (this.settings.chatEnabled === m.off) void this.updateSettings({ chatEnabled: !m.off })
         break
       case 'timing':
         addEntry(

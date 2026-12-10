@@ -19,12 +19,15 @@ from .announcer import Announcer
 from .commands import Commands
 from .conversation import Garbis
 from .memory import Memory
+from .moderation import FLAGS_FILE, Moderator
 from .remote import RemotePlayer, RemoteUI
+from .search import Searcher
 from .session import SessionManager
 from .stt import Transcriber
 from .transcript import Transcript
 from .tts import Voice
 from .twitch import ChatReader, Twitch
+from .viewers import Viewers
 
 log = logging.getLogger("garbis")
 
@@ -45,6 +48,7 @@ class Server:
         self.chat = ChatReader(self.twitch)
         self.transcript = Transcript(config.LOG_DIR)
         self.garbis: Garbis | None = None
+        self.moderator: Moderator | None = None
         self._bg: set[asyncio.Task] = set()
         self._reprime_needed = False
 
@@ -67,13 +71,26 @@ class Server:
             RemoteUI(self.sessions.post), self.brain, Voice(), RemotePlayer(self.sessions.post),
             self.stt, Commands(self.twitch), self.sessions.post,
             on_memory_changed=self._memory_changed, on_mode_changed=self._mode_changed, chat=self.chat,
-            transcript=self.transcript,
+            transcript=self.transcript, searcher=Searcher() if config.SEARCH_ENABLED else None,
         )
         self.sessions.handler = self.garbis
         self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)
         self.chat.on_event = self.announcer.push
         self._spawn(self.announcer.run())
         self._spawn(self.garbis.watchdog())
+        self.moderator = Moderator(
+            self.twitch, self.brain, self.garbis, has_app=lambda: self.sessions.active is not None,
+            path=config.DATA_DIR / FLAGS_FILE, auto_ban=state.get("auto_ban", config.MOD_DEFAULT_AUTO_BAN),
+            read_out=state.get("read_out", config.MOD_DEFAULT_READ_OUT),
+            on_settings_changed=self._save_state, transcript=self.transcript,
+        )
+        self.garbis.moderator = self.moderator
+        self.chat.on_any = self.moderator.on_chat
+        self._spawn(self.moderator.run())
+        self.viewers = Viewers(self.twitch, self.brain, self.garbis, chat=self.chat,
+                               has_app=lambda: self.sessions.active is not None, transcript=self.transcript)
+        self.chat.on_message = self.viewers.on_message          # "@garbis ..." from viewers
+        self._spawn(self.viewers.run())
         if self.twitch.ready("bot") and self.twitch.ready("broadcaster"):
             self._spawn(self.chat.run())
         else:
@@ -96,7 +113,13 @@ class Server:
             self._spawn(self._reprime_when_idle())
 
     def _mode_changed(self, mode: str):
-        self._spawn(asyncio.to_thread(store.write_json, config.DATA_DIR / STATE_FILE, {"mode": mode}))
+        self._save_state()
+
+    def _save_state(self):
+        state = {"mode": self.brain.mode}
+        if self.moderator:
+            state |= {"auto_ban": self.moderator.auto_ban, "read_out": self.moderator.read_out}
+        self._spawn(asyncio.to_thread(store.write_json, config.DATA_DIR / STATE_FILE, state))
 
     async def _reprime_when_idle(self):
         """After old memory is dropped, re-read the prompt while nobody's waiting on Garbis."""

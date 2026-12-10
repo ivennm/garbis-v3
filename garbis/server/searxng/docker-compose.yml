@@ -1,0 +1,23 @@
+# SearXNG for Garbis's internet search (TODO "Internet search", 2026-11-26).
+# Listens on mc-server only (127.0.0.1:8888); the Garbis server asks it for JSON results.
+#
+# Start / update:  docker compose up -d        (from this folder)
+# Check:           curl 'http://127.0.0.1:8888/search?q=test&format=json' | head -c 300
+# The secret key lives in ./.env (gitignored): SEARXNG_SECRET=<random hex>
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: garbis-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET in searxng/.env}
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"

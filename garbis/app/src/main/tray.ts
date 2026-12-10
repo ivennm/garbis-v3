@@ -30,6 +30,7 @@ const INITIAL: TrayState = {
   muted: false,
   desktopAudio: true,
   screenVision: true,
+  chatEnabled: true,
   transcriptOpen: false
 }
 
@@ -120,6 +121,12 @@ export class GarbisTray {
         type: 'checkbox',
         checked: s.screenVision,
         click: () => h.action('toggle-screen')
+      },
+      {
+        label: 'Read and answer Twitch chat',
+        type: 'checkbox',
+        checked: s.chatEnabled,
+        click: () => h.action('toggle-chat')
       },
       {
         label: 'Show transcript',

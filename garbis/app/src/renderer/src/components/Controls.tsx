@@ -1,4 +1,4 @@
-/** Small corner controls that don't change v2's look: connection dot, REGULAR/LOCKED IN mode, mute, desktop audio, transcript, settings. */
+/** Small corner controls that don't change v2's look: connection dot, REGULAR/LOCKED IN mode, mute, desktop audio, screen, chat, transcript, settings. */
 import { useEffect, useState } from 'react'
 import { MODE_LABEL } from '../../../shared/types'
 import { controller } from '../controller'
@@ -35,6 +35,15 @@ function EyeIcon({ off }: { off: boolean }) {
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" strokeLinejoin="round" />
       <circle cx="12" cy="12" r="3" />
+      {off && <path d="M4 4l16 16" strokeLinecap="round" />}
+    </svg>
+  )
+}
+
+function ChatIcon({ off }: { off: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path d="M4 5h16v11H9l-5 4z" strokeLinejoin="round" />
       {off && <path d="M4 4l16 16" strokeLinecap="round" />}
     </svg>
   )
@@ -77,6 +86,7 @@ export default function Controls() {
   const screenOn = useGarbis((s) => s.settings?.screenVision ?? false)
   const screenLive = useGarbis((s) => s.screenLive)
   const screenError = useGarbis((s) => s.screenError)
+  const chatOn = useGarbis((s) => s.settings?.chatEnabled ?? true)
 
   const [version, setVersion] = useState('')
   useEffect(() => {
@@ -137,6 +147,18 @@ export default function Controls() {
         aria-pressed={screenOn}
       >
         <EyeIcon off={!screenOn} />
+      </button>
+      <button
+        className={`icon ${chatOn ? '' : 'icon-on'}`}
+        onClick={() => void controller.toggleChat()}
+        title={
+          chatOn
+            ? 'Garbis reads Twitch chat and answers @garbis messages: click to turn off'
+            : 'Chat off: Garbis ignores Twitch chat. Click to turn back on'
+        }
+        aria-pressed={!chatOn}
+      >
+        <ChatIcon off={!chatOn} />
       </button>
       <button
         className={`icon ${transcriptOpen ? 'icon-active' : ''}`}

@@ -51,6 +51,12 @@ def test_send_chat_goes_out_as_the_bot(tokens):
     assert call["json"] == {"broadcaster_id": "111", "sender_id": "222", "message": "hello chat"}
 
 
+def test_send_chat_threaded_reply(tokens):
+    http = FakeHTTP(_Resp(200, {"data": [{"message_id": "m2", "is_sent": True}]}))
+    assert Twitch(tokens, http).send_chat("ha", reply_to="abc")
+    assert http.calls[0]["json"]["reply_parent_message_id"] == "abc"
+
+
 def test_send_chat_reports_dropped_messages(tokens):
     http = FakeHTTP(_Resp(200, {"data": [{"is_sent": False, "drop_reason": {"message": "automod"}}]}))
     assert not Twitch(tokens, http).send_chat("hi")

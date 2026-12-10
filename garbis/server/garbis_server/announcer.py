@@ -99,7 +99,8 @@ class Announcer:
     def _free(self) -> bool:
         g = self.garbis
         return (self.has_app() and g.turn is None and not g.mic_speaking and g.mode_status == "ready"
-                and time.monotonic() - g.last_turn_end >= config.ANNOUNCE_GAP_S)
+                and time.monotonic() - g.last_turn_end >= config.ANNOUNCE_GAP_S
+                and time.monotonic() >= getattr(g, "hold_until", 0.0))     # waiting on a ban yes/no
 
     async def run(self):
         while True:

@@ -19,6 +19,8 @@ from garbis_server.stt import clean_transcript, fix_garbis
     ("Together $1.10 total", "Together 1 dollar 10 total"),
     ("It costs $5.", "It costs 5 dollars."),
     ("It costs $1", "It costs 1 dollar"),
+    ("Bitcoin is at $60,624.91 now.", "Bitcoin is at 60,624 dollars 91 now."),   # search results (2026-11-26)
+    ("A market cap of $1.22 trillion.", "A market cap of 1.22 trillion dollars."),
     ("about 50% of the time", "about 50 percent of the time"),
     ("3 × 4", "3 times 4"),
     ("10 - 4 = 6", "10 minus 4 equals 6"),
@@ -95,6 +97,23 @@ def test_is_stop(text, stop):
     ("garbis how do i lock in on this boss", None),   # whole phrase must match
     ("lock in", None),                                # wake word required
     ("garbis think hard", None),                      # old phrase is gone
+    # Twitch chat, not our conversation (2026-11-28)
+    ("garbis what's the chat about", "chat"),
+    ("garbis what does chat think of my outfit", "chat"),
+    ("garbis how's chat doing", "chat"),
+    ("garbis does chat like this song", "chat"),
+    ("oh my god. garbis what is the chat saying?", "chat"),
+    ("garbis let's chat about games", None),           # the verb
+    ("garbis can you chat with me for a bit", None),
+    ("garbis i want to chat about something", None),
+    # the chat switch (2026-12-02)
+    ("Garbis, turn off chat commands.", "chat_off"),
+    ("garbis turn on chat commands", "chat_on"),
+    ("Garbis, turn chat commands back on.", "chat_on"),
+    ("garbis disable chat commands", "chat_off"),
+    ("garbis chat commands off", "chat_off"),
+    ("garbis enable chat command", "chat_on"),
+    ("garbis what are the chat commands", None),       # no on/off
 ])
 def test_command_match(text, kind):
     assert commands.match(text) == kind
@@ -120,3 +139,10 @@ def test_locked_in_mode_drops_beeps_and_says_sir(text, out):
     from garbis_server.speech import in_character
     assert in_character(text, "high") == out
     assert in_character(text, "low") == text
+
+
+def test_bracket_notes_are_dropped_across_chunks():
+    from garbis_server.speech import BracketDropper
+    b = BracketDropper()
+    parts = ["Aw thanks! [chat upd", 'ate: "NO WAY". lol] Beep.', "\nA [stray", "\nok"]
+    assert "".join(b.push(p) for p in parts) == "Aw thanks!  Beep.\nA \nok"

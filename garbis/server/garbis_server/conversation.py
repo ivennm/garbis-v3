@@ -28,8 +28,10 @@ import time
 from typing import Callable, Optional
 
 from . import PROTOCOL_VERSION, __version__, commands, config
+from . import search
+from .moderation import answer_of
 from .vad import SpeechEvent, SpeechSegmenter
-from .speech import in_character
+from .speech import drop_sir, has_sir, in_character
 from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
@@ -49,19 +51,94 @@ def is_stop(text: str) -> bool:
 
 def addressing(text: str) -> Optional[str]:
     """
-    "direct": talking TO Garbis ("hey garbis ...", "garbis, what's ...", "... right, garbis?", short phrases).
-    "mentioned": his name came up mid-sentence; a quick check decides whether he chimes in.
+    "direct": talking TO Garbis: a wake phrase ("hey garbis ...") or just "garbis". He always answers.
+    "named": the name opens or ends the phrase, or it's a short one ("garbis, what's ...", "is garbis on").
+             Enough for commands; for a reply, a quick check decides whether he butts in.
+    "mentioned": his name came up mid-sentence; same check.
     None: no wake word.
     """
     words = re.findall(r"[a-z']+", text.lower())
     spots = [i for i, w in enumerate(words) if w.split("'")[0] == config.WAKE_WORD]
     if not spots:
         return None
+    phrase = " " + " ".join(w.split("'")[0] if w.split("'")[0] == config.WAKE_WORD else w for w in words) + " "
+    if len(words) == 1 or any(f" {p} " in phrase for p in config.WAKE_PHRASES):
+        return "direct"
     if len(words) <= config.ADDRESS_SHORT:
-        return "direct"
+        return "named"
     if any(i < config.ADDRESS_HEAD or i >= len(words) - config.ADDRESS_TAIL for i in spots):
-        return "direct"
+        return "named"
     return "mentioned"
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z']+", text.lower().replace("’", "'"))
+
+
+def ends_conversation(text: str) -> bool:
+    """ "thanks" / "nothing" / "that's all, garbis": the conversation is over, no reply needed."""
+    phrase = " ".join(_words(text))
+    phrase = re.sub(r"^(?:okay|ok|alright|nah|no|oh|well)\s+", "", phrase)
+    return phrase in config.CONVO_END_PHRASES or phrase.replace("'", "") in config.CONVO_END_PHRASES
+
+
+def is_reaction(text: str) -> bool:
+    """ "haha." / "epic." / "oh my god" / "what the fuck?": reacting to something, not talking to Garbis."""
+    words = [w.replace("'", "") for w in _words(text)]
+    return bool(words) and len(words) <= 6 and all(w in config.REACTION_WORDS for w in words)
+
+
+def wants_long(text: str) -> bool:
+    """Asked for a story, an explanation, steps... (config.LONG_ASKS): more room than one sentence."""
+    t = " " + " ".join(_words(text)) + " "
+    return any(f" {a} " in t for a in config.LONG_ASKS)
+
+
+def max_sentences(text: Optional[str], context: str = "") -> int:
+    """How many sentences he may speak in this reply; the rest is cut off (the small models drift long)."""
+    if text and wants_long(text):
+        return config.LONG_REPLY_MAX_SENTENCES
+    if context:
+        return config.CONTEXT_REPLY_MAX_SENTENCES
+    return config.REPLY_MAX_SENTENCES
+
+
+_FULL_STOP = re.compile(r"[.!?…][\"')\]”’]*$")
+
+
+async def capped(sentences, limit: int):
+    """Passes `sentences` (pieces from the splitter) through until `limit` full sentences went by, then closes
+    the stream, which stops Ollama generating. A first piece cut at a comma doesn't count as a sentence.
+    Also stops at a repeated sentence (a stuck loop) and drops tacked-on filler ("Thanks. Got it." -> "Thanks.";
+    a "Got it." on its own is still said)."""
+    done, seen, held = 0, set(), None
+    try:
+        async for s in sentences:
+            key = re.sub(r"\W+", " ", s.lower().replace("'", "").replace("’", "")).strip()
+            if key in seen and len(key) > 3:
+                break                    # "I'd rest. I'd rest. I'd rest.": stop at the repeat
+            seen.add(key)
+            if key in config.FILLER_PIECES:
+                if done == 0 and held is None:
+                    held = s             # said only if nothing else comes
+                continue
+            held = None
+            yield s
+            if _FULL_STOP.search(s.strip()):
+                done += 1
+                if done >= limit:
+                    return
+        if held is not None:
+            yield held
+    finally:
+        aclose = getattr(sentences, "aclose", None)
+        if aclose:
+            await aclose()
+
+
+def called(address: Optional[str]) -> bool:
+    """Good enough for a command: "garbis, change the title to ..." needs no "hey"."""
+    return address in ("direct", "named")
 
 
 def clean_chat_message(raw: str, mode: str, exact: bool = False) -> str:
@@ -79,6 +156,33 @@ def clean_chat_message(raw: str, mode: str, exact: bool = False) -> str:
     if len(msg) > config.CHAT_POST_MAX_CHARS:
         msg = msg[:config.CHAT_POST_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "…"
     return msg if re.search(r"[a-zA-Z0-9]", msg) else ""
+
+
+def _unquote(t: str) -> str:
+    """Drops quotes around the whole thing only: 'Say "I Got This!"' keeps its closing quote."""
+    t = t.strip()
+    while len(t) >= 2 and t[0] in "\"'“‘" and t[-1] in "\"'”’":
+        t = t[1:-1].strip()
+    return t
+
+
+def clean_title(raw: str, exact: bool = False) -> str:
+    """A stream title, ready to set: first line, no "Title:" label or wrapping quotes, no links or hashtags,
+    at most TITLE_MAX_CHARS. `exact` (your own words): only links and the length limit apply."""
+    lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip()]
+    t = lines[0] if lines else ""
+    if not exact:
+        for _ in range(2):                    # '"Title: ..."' and 'Title: "..."' both happen
+            t = _unquote(t)
+            t = re.sub(r"(?i)^\s*\[changed the title\]\s*", "", t)      # copied from memory
+            t = re.sub(r"(?i)^(stream title|new title|title|garbis)\s*:\s*", "", t)
+        t = re.sub(r"(?<!\w)#\w+", "", t)
+    t = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "", t)
+    t = re.sub(r"(?<![\w@])[\w.-]+\.(?:com|net|org|gg|tv|ly|io|xyz)\b\S*", "", t)
+    t = " ".join(t.split())
+    if len(t) > config.TITLE_MAX_CHARS:
+        t = t[:config.TITLE_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:-")
+    return t if re.search(r"[a-zA-Z0-9]", t) else ""
 
 
 def might_need_routing(text: str) -> bool:
@@ -114,9 +218,14 @@ class Turn:
         self.fixed = fixed            # pre-written lines (commands) -> no LLM call
         self.optional = False         # overheard mention: only speaks if should_chime_in() says yes
         self.vision = False           # a question about the screen: answered by the vision model
+        self.search = False           # needs the internet: SearXNG results go in as context (search.py)
+        self.search_check = False     # locked in, hinted: ask the brain first whether to search
         self.context = ""             # extra text for the LLM only (recent chat); not remembered
         self.event = False            # a stream-event thank-you: no memory, no follow-up window, no error line
+        self.label = "stream event"   # transcript tag for an event turn
+        self.filtered = False         # a viewer's question (viewers.py): sentences that fail the word filter are skipped
         self.route = False            # ask the brain first: LOOK or ANSWER (smart routing)
+        self.long = False             # asked for a story / explanation: more sentences, LONG_REMINDER
         self.heard_label = ""         # routed turns post their "heard" line once the route is known
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
@@ -130,7 +239,8 @@ class Turn:
 class Garbis:
     def __init__(self, ui, brain, voice, player, stt, cmds, post: Callable[[dict | bytes], None],
                  on_memory_changed: Optional[Callable[[bool], None]] = None,
-                 on_mode_changed: Optional[Callable[[str], None]] = None, chat=None, transcript=None):
+                 on_mode_changed: Optional[Callable[[str], None]] = None, chat=None, transcript=None,
+                 searcher=None):
         self.ui = ui
         self.brain = brain
         self.voice = voice
@@ -142,12 +252,21 @@ class Garbis:
         self.on_mode_changed = on_mode_changed         # (mode) -> save state
         self.chat = chat                               # twitch.ChatReader, or None (no Twitch)
         self.transcript = transcript                   # transcript.Transcript (daily logs), or None
+        self.searcher = searcher                       # search.Searcher, or None (no internet search)
+        self.guest_search: Optional[str] = None        # a guest's question waiting for my yes/no
+        self.guest_search_until = 0.0                  # monotonic; the yes/no window
+        self.moderator = None                          # moderation.Moderator, set by main.py (needs Twitch)
+        self.hold_until = 0.0                          # monotonic; no stream-event thank-yous before this
         self._last_chat_post = -1e9                    # monotonic time of Garbis's last chat post
         self.turn: Optional[Turn] = None
         self.followup_until = 0.0
+        self.last_reply_question = False               # his last reply ended with a question to me
+        self.last_long = False                         # his last reply was a story / long answer
+        self._last_sir_turn = -100                     # locked in: the last turn that kept a "sir" (SIR_EVERY_TURNS)
         self.last_turn_end = 0.0
         self.mic_speaking = False
         self.mic_muted = False
+        self.chat_off = False                          # the app's chat button: no chat recaps, no answers to viewers
         self.mode_status = "ready"
         self._turn_ids = itertools.count(1)
         self.screenshot: Optional[bytes] = None       # latest JPEG of the main monitor (RAM only)
@@ -183,6 +302,8 @@ class Garbis:
                 self._spawn(self.set_mode(str(msg.get("mode"))))
             elif kind == "mic_muted":
                 self.mic_muted = bool(msg.get("muted"))
+            elif kind == "chat_off":
+                self.set_chat_off(bool(msg.get("off")), tell_app=False)
             elif kind == "screen_unavailable":
                 fut = self._screen_requests.pop(int(msg.get("request_id", 0)), None)
                 if fut and not fut.done():
@@ -193,6 +314,15 @@ class Garbis:
                 log.debug("ignored message %r", kind)
         except (KeyError, TypeError, ValueError) as e:
             log.warning("bad %s message: %s", kind, e)
+
+    def set_chat_off(self, off: bool, tell_app: bool = True):
+        """The chat switch (app button or "garbis, turn off chat commands"): no answers to viewers, in chat or
+        out loud, and no chat recaps. A voice switch tells the app, which saves it and updates the button."""
+        if off != self.chat_off:
+            log.info("chat commands turned %s", "off" if off else "on")
+        self.chat_off = off
+        if tell_app:
+            self.post({"type": "chat_off", "off": off})
 
     def on_screen(self, request_id: int, jpeg: bytes):
         self.screenshot, self.screenshot_at = jpeg, time.monotonic()
@@ -302,15 +432,41 @@ class Garbis:
                 self.ui.set_state("idle")
             return
 
+        # the window counts from when you started talking, so a long reply that ends after it still counts
+        in_followup = (ev.t_start or t_heard) < self.followup_until
         kind = commands.match(text)
         if kind and (kind.startswith("mode_") or kind == "chat_post") and ev.source != "mic":
             kind = None                              # guests can't switch modes or post in chat
         address = addressing(text)
-        if kind == "chat_post" and address != "direct":
+        if kind == "chat_post" and not called(address):
             kind = None                              # posting to everyone needs "garbis", every time
-        if (kind == "chat" or (kind == "clip" and "clip that" not in commands._phrase(text))) and not (
-                address == "direct" or time.monotonic() < self.followup_until):
-            kind = None              # "what's chat saying" / "record that" without "garbis": not for him
+        if kind == "forget" and (ev.source != "mic" or not called(address)):
+            kind = None                              # wiping memory: from you, with "garbis"
+        if kind in ("chat_on", "chat_off") and (ev.source != "mic" or not called(address)):
+            kind = None                              # chat on/off: from you, with "garbis"
+        if kind and kind.startswith("mod_") and (self.moderator is None or ev.source != "mic" or not called(address)):
+            kind = None                              # ban switches: from you, with "garbis"
+        if kind in ("title_set", "title_write", "game_set", "channel_get") and (
+                ev.source != "mic" or not called(address)):
+            kind = None                              # your channel: from you, with "garbis"
+        if kind == "chat" and not (address or in_followup):
+            kind = None              # "what's chat saying" without "garbis" (anywhere): not for him
+        if (kind == "clip" and "clip that" not in commands._phrase(text)) and not (
+                called(address) or in_followup):
+            kind = None              # "record that" without "garbis": not for him
+
+        if ev.source == "mic" and not kind and self.moderator and self.moderator.awaiting():
+            yes = answer_of(text)                    # "should I ban them?" -> "yes" / "no", no "garbis" needed
+            if yes is not None:
+                self._heard("mic", text, "answer")
+                self._spawn(self.moderator.answer(yes))
+                return
+        if ev.source == "mic" and not kind and self._guest_search_awaiting():
+            yes = answer_of(text)                    # "should I look that up?" -> "yes" / "no"
+            if yes is not None:
+                self._heard("mic", text, "answer")
+                self._spawn(self._answer_guest_search(yes))
+                return
 
         if ev.source == "mic":
             turn = self.turn
@@ -342,11 +498,22 @@ class Garbis:
             if kind:
                 self._heard("mic", text, "command")
                 self._spawn(self._run_command(kind, text))
-            elif address == "direct":
+            elif (address in ("named", "mentioned") or (address is None and in_followup)) and ends_conversation(text):
+                self._heard("mic", text, "ended")             # "thanks" / "nothing": no speech about it
+                self.followup_until = 0.0
+                if not self.mic_speaking:
+                    self.ui.set_state("idle")
+            elif address is None and in_followup and is_reaction(text) and not self.last_reply_question:
+                self._heard("mic", text, "ignored")           # "haha" / "epic": the window stays open
+                if not self.mic_speaking:
+                    self.ui.set_state("idle")
+            elif address == "direct" or (address == "named" and (in_followup or text.rstrip().endswith("?"))):
+                # "garbis, what are you doing?" / mid-conversation "you're funny garbis, keep going": for him
+                # (the logs had "garbis what are you doing?" left unanswered six times by the butt-in check)
                 self._mic_turn(text, t_heard, t_stt, "reply")
-            elif address == "mentioned":
+            elif address in ("named", "mentioned"):              # he decides whether to butt in
                 self._mic_turn(text, t_heard, t_stt, "mentioned", optional=True)
-            elif time.monotonic() < self.followup_until:
+            elif in_followup:
                 self._mic_turn(text, t_heard, t_stt, "followup")
             else:
                 self._heard("mic", text, "ignored")
@@ -361,26 +528,44 @@ class Garbis:
         if kind:
             self._heard("desktop", text, "command")
             self._spawn(self._run_command(kind, text))
+        elif address == "direct" and self._can_search() and search.wants_search(text):
+            self._heard("desktop", text, "ask to search")      # guests only search with my OK
+            self._spawn(self._ask_guest_search(text))
         elif address == "direct":
             self._heard("desktop", text, "reply")
             self._start_turn(text, "desktop", t_heard, t_stt)
-        elif address == "mentioned":
+        elif address in ("named", "mentioned"):
             self._heard("desktop", text, "mentioned")
             self._start_turn(text, "desktop", t_heard, t_stt, optional=True)
         else:
             self._heard("desktop", text, "ignored")
 
     def _mic_turn(self, text: str, t_heard: float, t_stt: float, label: str, optional: bool = False):
-        """A question from the mic: exact screen phrases look right away, hinted ones get routed first."""
-        if wants_screen(text):
+        """A question from the mic: exact screen / search phrases go right away, hinted ones get routed first.
+        In a conversation (follow-ups and replies right after he spoke) the LLM checks are skipped: ~1 s each,
+        and they turned "why is that a problem?" and "garbis, watch out" into screen looks."""
+        talking = label == "followup" or time.monotonic() < self.followup_until
+        long = wants_long(text) or (talking and self.last_long and not optional)
+        # a passing mention ("garbis clipped that", "look at garbis go") still gets the butt-in check first:
+        # the logs had lots of looks nobody asked for, each one cut off with "garbis stop"
+        if self._can_search() and search.wants_search(text):
+            self._heard("mic", text, "search")
+            self._start_turn(text, "mic", t_heard, t_stt, search=True, optional=optional)
+        elif wants_screen(text):
             self._heard("mic", text, "look")
-            self._start_turn(text, "mic", t_heard, t_stt, vision=True)
+            self._start_turn(text, "mic", t_heard, t_stt, vision=True, optional=optional)
+        elif talking and not optional:
+            self._heard("mic", text, label)
+            self._start_turn(text, "mic", t_heard, t_stt).long = long
         elif self.brain.spec.get("route") and might_need_routing(text):
             turn = self._start_turn(text, "mic", t_heard, t_stt, optional=optional)
             turn.route, turn.heard_label = True, label          # _heard() once the route is known
+        elif self.brain.spec.get("route") and self._can_search() and search.might_need_search(text):
+            turn = self._start_turn(text, "mic", t_heard, t_stt, optional=optional)
+            turn.route, turn.search_check, turn.heard_label = True, True, label
         else:
             self._heard("mic", text, label)
-            self._start_turn(text, "mic", t_heard, t_stt, optional=optional)
+            self._start_turn(text, "mic", t_heard, t_stt, optional=optional).long = long
 
     async def _route(self, turn: Turn) -> bool:
         """Smart routing (config.ROUTE_PROMPT): look at the screen, or answer normally. Always True (the turn
@@ -388,7 +573,10 @@ class Garbis:
         if not turn.optional:
             self.ui.set_state("think")           # overheard mentions stay quiet until he decides to speak
         try:
-            choice = await self.brain.route(turn.text, turn.source)
+            if turn.search_check:
+                choice = "SEARCH" if await self.brain.should_search(turn.text, turn.source) else "ANSWER"
+            else:
+                choice = await self.brain.route(turn.text, turn.source)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -398,6 +586,9 @@ class Garbis:
         if choice == "LOOK":
             turn.vision, turn.optional = True, False
             self._heard(turn.source, turn.text, "look")
+        elif choice == "SEARCH":
+            turn.search, turn.optional = True, False
+            self._heard(turn.source, turn.text, "search")
         else:
             self._heard(turn.source, turn.text, turn.heard_label or "reply")
         return True
@@ -409,6 +600,20 @@ class Garbis:
             await self._chat_recap(text)
         elif kind == "chat_post":
             await self._chat_post(text)
+        elif kind == "forget":
+            await self._cancel_turn()
+            self.brain.forget()
+            self.last_long = False
+            if self.on_memory_changed:
+                self.on_memory_changed(True)             # save the empty memory + re-prime the cache
+            await self.say([config.FORGET_LINE])
+        elif kind in ("chat_on", "chat_off"):
+            self.set_chat_off(kind == "chat_off")
+            await self.say([config.CHAT_SWITCH_LINES[kind == "chat_on"]])
+        elif kind.startswith("mod_"):
+            await self.moderator.command(kind)
+        elif kind in ("title_set", "title_write", "game_set", "channel_get"):
+            await self._channel(kind, text)
         else:
             await self.cmds.run(kind, text, self.say)
 
@@ -452,10 +657,67 @@ class Garbis:
             self.on_memory_changed(evicted)
         if self.transcript:
             self.transcript.said(message, "posted in chat")
-        await self.say([config.CHAT_POSTED_LINE.format(message=message)])
+        await self.say([random.choice(config.CHAT_POSTED_LINES)])      # the message itself is in chat
+
+    async def _channel(self, kind: str, text: str):
+        """ "garbis, change the title to ..." / "change the game to ..." / "what's my title?" (v3)."""
+        twitch = self.cmds.twitch
+        if not twitch.ready("broadcaster"):
+            await self.say([config.CHANNEL_OFFLINE_LINE])
+            return
+        _, arg = commands.channel_command(text) or ("", "")
+        await self._cancel_turn()
+        self.ui.set_state("think")
+        try:
+            if kind == "channel_get":
+                info = await asyncio.to_thread(twitch.channel_info)
+                title, game = info.get("title") or "nothing", info.get("game_name") or "not set"
+                if not is_clean(title):
+                    title = "something I won't read out"
+                await self.say([config.CHANNEL_INFO_LINE.format(title=title, game=game)])
+                return
+            if kind == "game_set":
+                try:
+                    name = await self.brain.game_name(arg)          # "eldon ring" -> "Elden Ring"
+                except Exception as e:
+                    log.warning("game name check failed (%s); searching what I heard", e)
+                    name = arg
+                game = await asyncio.to_thread(twitch.find_game, name or arg)
+                if game is None and name != arg:
+                    game = await asyncio.to_thread(twitch.find_game, arg)
+                if game is None:
+                    await self.say([config.GAME_NOT_FOUND_LINE.format(query=arg)])
+                    return
+                ok = await asyncio.to_thread(twitch.update_channel, game_id=game["id"])
+                done, note = config.GAME_SET_LINE.format(game=game["name"]), f"[changed the game] {game['name']}"
+            else:
+                if kind == "title_write":
+                    info = await asyncio.to_thread(twitch.channel_info)
+                    title = clean_title(await self.brain.compose_title(text, info.get("game_name", "")))
+                else:
+                    title = clean_title(arg, exact=True)
+                if not title or not is_clean(title):
+                    log.info("title: refused %r", title)
+                    await self.say([config.TITLE_REFUSED_LINE])
+                    return
+                ok = await asyncio.to_thread(twitch.update_channel, title=title)
+                done, note = config.TITLE_SET_LINE.format(title=title), f"[changed the title] {title}"
+        except Exception as e:
+            log.warning("channel: %s failed: %s", kind, e)
+            await self.say([config.CHANNEL_FAILED_LINE])
+            return
+        if not ok:
+            await self.say([config.CHANNEL_FAILED_LINE])
+            return
+        evicted = self.brain.remember(text, "mic", note)          # so "what did you change it to?" works
+        if self.on_memory_changed:
+            self.on_memory_changed(evicted)
+        await self.say([done])
 
     def _chat_prompt(self) -> tuple[str, str]:
-        """(prompt with recent chat, "") or ("", a fixed line to say instead: chat offline / quiet)."""
+        """(prompt with recent chat, "") or ("", a fixed line to say instead: chat turned off / offline / quiet)."""
+        if self.chat_off:
+            return "", config.CHAT_DISABLED_LINE
         if self.chat is None or not self.chat.connected:
             return "", config.CHAT_OFFLINE_LINE
         msgs = self.chat.since(config.CHAT_SUMMARY_WINDOW_S)[-config.CHAT_SUMMARY_MAX_MESSAGES:]
@@ -479,6 +741,12 @@ class Garbis:
     async def announce(self, prompt: str):
         """A stream-event thank-you (announcer.py). Waits until he's done saying it."""
         turn = self._start_turn(prompt, "mic", event=True)
+        await asyncio.wait([turn.task])
+
+    async def viewer_reply(self, prompt: str):
+        """A viewer's "@garbis reply: ..." (viewers.py), answered out loud. Like a thank-you (not remembered, no
+        follow-up window), but every sentence goes through the word filter. Waits until he's done."""
+        turn = self._start_turn(prompt, "mic", event=True, filtered=True, label="viewer reply")
         await asyncio.wait([turn.task])
 
     # =========================================================
@@ -515,15 +783,19 @@ class Garbis:
     # =========================================================
     def _start_turn(self, text: Optional[str], source: str, t_heard: float = 0.0,
                     t_stt: float = 0.0, fixed: Optional[list[str]] = None, optional: bool = False,
-                    vision: bool = False, context: str = "", event: bool = False) -> Turn:
+                    vision: bool = False, context: str = "", event: bool = False, search: bool = False,
+                    filtered: bool = False, label: str = "") -> Turn:
         prev = self.turn
         if prev and prev.task and not prev.task.done():
             prev.task.cancel()                    # two phrases raced -- newest wins
         turn = Turn(next(self._turn_ids), text, source, fixed)
         turn.optional = optional
         turn.vision = vision
+        turn.search = search
         turn.context = context
         turn.event = event
+        turn.filtered = filtered
+        turn.label = label or turn.label
         if t_heard:
             turn.t_heard, turn.t_stt = t_heard, t_stt
         self.turn = turn
@@ -571,7 +843,8 @@ class Garbis:
                 if shot is None:
                     await sentences.put(self._cant_see_line())
                 else:
-                    answer = aiter(self.brain.stream_sentences(turn.text, turn.source, image=shot))
+                    answer = aiter(capped(self.brain.stream_sentences(turn.text, turn.source, image=shot),
+                                          max_sentences(turn.text)))
                     first = asyncio.ensure_future(anext(answer, _DONE))
                     try:
                         # still nothing a few seconds after the opener: "hmm, this appears to be..."
@@ -586,8 +859,27 @@ class Garbis:
                         await sentences.put(s)
                         async for s in answer:
                             await sentences.put(s)
+            elif turn.search:
+                await sentences.put(self._pick("search", config.SEARCH_LINES))   # plays while it searches
+                ctx, instead = await self._search_context(turn.text)
+                if instead:
+                    await sentences.put(instead)
+                else:
+                    async for s in capped(self.brain.stream_sentences(turn.text, turn.source, context=ctx),
+                                          max_sentences(turn.text, ctx)):
+                        if not turn.t_first_text:
+                            turn.t_first_text = time.monotonic()
+                        await sentences.put(s)
             else:
-                async for s in self.brain.stream_sentences(turn.text, turn.source, context=turn.context):
+                if turn.event:
+                    limit = config.CONTEXT_REPLY_MAX_SENTENCES
+                elif turn.long:
+                    limit = config.LONG_REPLY_MAX_SENTENCES
+                else:
+                    limit = max_sentences(turn.text, turn.context)
+                stream = self.brain.stream_sentences(turn.text, turn.source, context=turn.context,
+                                                     long=turn.long or wants_long(turn.text or ""))
+                async for s in capped(stream, limit):
                     if not turn.t_first_text:
                         turn.t_first_text = time.monotonic()
                     await sentences.put(s)
@@ -596,7 +888,15 @@ class Garbis:
         async def synthesize():
             while (s := await sentences.get()) is not _DONE:
                 s = in_character(s, self.brain.mode)          # locked in: no beeps, "sir"
+                if s and self.brain.mode == "high" and turn.fixed is None and has_sir(s):
+                    if turn.id - self._last_sir_turn < config.SIR_EVERY_TURNS:
+                        s = drop_sir(s)                       # "Got it, sir." -> "Got it." (not every reply)
+                    else:
+                        self._last_sir_turn = turn.id
                 if not s:
+                    continue
+                if turn.filtered and not is_clean(s):
+                    log.info("Garbis: (skipped a sentence the word filter caught)")
                     continue
                 try:
                     audio = await self.voice.synthesize(s, self.brain.mode)
@@ -637,7 +937,7 @@ class Garbis:
                 await self._speak_error()
         finally:
             if self.transcript and turn.spoken:
-                tags = ["stream event"] if turn.event else []
+                tags = [turn.label] if turn.event else []
                 if interrupted:
                     tags.append("interrupted")
                 self.transcript.said(" ".join(turn.spoken), ", ".join(tags))
@@ -655,7 +955,14 @@ class Garbis:
                 self.turn = None
                 self.last_turn_end = time.monotonic()
                 if turn.spoken and not turn.event:   # no follow-up window if he never said anything (or thanked chat)
-                    self.followup_until = self.last_turn_end + config.FOLLOWUP_SECONDS
+                    asked = turn.spoken[-1].rstrip(" \"')”’").endswith("?") and not interrupted
+                    if turn.fixed is not None:
+                        window = config.FIXED_FOLLOWUP_S       # "Clip made!" isn't the start of a conversation
+                    else:
+                        window = config.FOLLOWUP_AFTER_QUESTION_S if asked else config.FOLLOWUP_SECONDS
+                    self.last_reply_question = asked
+                    self.last_long = turn.fixed is None and (turn.long or wants_long(turn.text or ""))
+                    self.followup_until = self.last_turn_end + window
                 self.ui.set_state("idle")
 
     def _pick(self, kind: str, lines: dict) -> str:
@@ -665,6 +972,52 @@ class Garbis:
         line = random.choice([o for o in options if o != last] or options)
         self._last_lines[kind] = line
         return line
+
+    # =========================================================
+    # Internet search (search.py)
+    # =========================================================
+    def _can_search(self) -> bool:
+        return self.searcher is not None and config.SEARCH_ENABLED
+
+    async def _search_context(self, text: str) -> tuple[str, str]:
+        """(the turn's context with the results, ""), or ("", the line to say instead: failed / nothing found)."""
+        query = search.search_query(text)
+        try:
+            results = await self.searcher.search(query)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("search for %r failed: %s", query, e)
+            return "", config.SEARCH_FAILED_LINE
+        if not results:
+            return "", config.SEARCH_NOTHING_LINE
+        return search.context(results), ""
+
+    def _guest_search_awaiting(self) -> bool:
+        return self.guest_search is not None and time.monotonic() < self.guest_search_until
+
+    async def _ask_guest_search(self, text: str):
+        """A guest wants something looked up: ask me first, then a yes/no from the mic decides."""
+        self.guest_search = text
+        self.guest_search_until = float("inf")          # a yes while he's still asking counts too
+        self.hold_until = max(self.hold_until, self.guest_search_until)    # no thank-yous in the middle
+        try:
+            await self.say([config.SEARCH_ASK_LINES.get(self.brain.mode, config.SEARCH_ASK_LINES["low"])])
+        finally:
+            if self.guest_search == text:
+                self.guest_search_until = time.monotonic() + config.SEARCH_ANSWER_S
+                self.hold_until = self.guest_search_until
+
+    async def _answer_guest_search(self, yes: bool):
+        text, self.guest_search = self.guest_search, None
+        self.guest_search_until = self.hold_until = 0.0
+        if text is None:
+            return
+        if yes:
+            await self._cancel_turn()                   # e.g. still finishing "should I?"
+            self._start_turn(text, "desktop", search=True)
+        else:
+            await self.say([config.SEARCH_DECLINED_LINE])
 
     def _cant_see_line(self) -> str:
         reason = self.screen_reason.lower()

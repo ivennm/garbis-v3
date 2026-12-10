@@ -9,6 +9,7 @@ ollama==0.6.3
 edge-tts==7.3.1
 python-dotenv==1.2.4
 requests==2.34.2
+httpx==0.28.1                 # internet search (SearXNG)
 
 # CUDA 12 libraries for whisper on the GPU (ctranslate2 needs cuBLAS + cuDNN 9).
 # Same versions as the working ~/.local install used for the benchmarks.
@@ -18,4 +19,3 @@ nvidia-cudnn-cu12==9.10.2.21
 # tests
 pytest==9.2.0
 pytest-asyncio==1.4.1.post1
-httpx==0.28.1

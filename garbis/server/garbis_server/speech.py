@@ -17,23 +17,26 @@ _EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]+")
 
 _LIST_MARKER = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+")
 _ACTION = re.compile(r"\*+([^*\d]*\s[^*\d]*)\*+")
-_MONEY = re.compile(r"\$(\d+)(?:\.(\d{1,2}))?\b")
+_MONEY = re.compile(r"\$(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\b")   # $5, $4.99, $60,624.91
+_MONEY_BIG = re.compile(r"(?i)\$(\d+(?:\.\d+)?)\s*(thousand|million|billion|trillion)\b")   # $1.22 trillion
 _NUM_L = r"(?<=[\d)])"            # a number or closing bracket on the left
 _NUM_R = r"(?=\s*[\d(])"          # a number or opening bracket on the right
 
 
 def _money(m: re.Match) -> str:
-    dollars = int(m.group(1))
+    dollars = int(m.group(1).replace(",", ""))
     cents = int((m.group(2) or "0").ljust(2, "0"))
     if dollars == 0 and cents:
         return f"{cents} cent" + ("s" if cents != 1 else "")
     word = "dollar" if dollars == 1 else "dollars"
-    return f"{dollars} {word} {cents}" if cents else f"{dollars} {word}"
+    amount = f"{dollars:,}"                       # edge-tts reads "60,624" as sixty thousand ...
+    return f"{amount} {word} {cents}" if cents else f"{amount} {word}"
 
 
 def speakable(text: str) -> str:
     text = _EMOJI.sub("", text)
     text = _LIST_MARKER.sub("", text)
+    text = _MONEY_BIG.sub(r"\1 \2 dollars", text)     # before _MONEY: not "1 dollar 22 trillion"
     text = _MONEY.sub(_money, text)
     # math, before markdown stripping eats the '*'
     text = re.sub(r"\s*≈\s*", " is about ", text)
@@ -54,6 +57,27 @@ def speakable(text: str) -> str:
     return re.sub(r"\s+([.,!?])", r"\1", text).strip()
 
 
+class BracketDropper:
+    """Drops [square bracket] notes from a streamed reply, even when they span chunks. The models copy memory's
+    "[posted in chat]" and make up "[chat update: ...]" lines (llama3.2, 2026-11-27); neither should be spoken."""
+
+    def __init__(self):
+        self.depth = 0
+
+    def push(self, text: str) -> str:
+        out = []
+        for ch in text:
+            if ch == "\n":
+                self.depth = 0           # an unclosed "[" never eats more than its own line
+            if ch == "[":
+                self.depth += 1
+            elif ch == "]" and self.depth:
+                self.depth -= 1
+            elif not self.depth:
+                out.append(ch)
+        return "".join(out)
+
+
 def has_words(text: str) -> bool:
     return any(ch.isalnum() for ch in text)
 
@@ -61,11 +85,14 @@ def has_words(text: str) -> bool:
 class SentenceSplitter:
     """Cuts streamed tokens into speakable chunks (same idea as LocalAIVtuber2's cut5)."""
 
-    def __init__(self, first_clause_min: int = 30, max_len: int = 220):
+    # 2026-12-08: first piece cut sooner (was 30 / 15 chars). edge-tts sends nothing until the whole clip is made,
+    # so a long first sentence was up to 2.2 s of silence in the [timing] logs.
+    def __init__(self, first_clause_min: int = 20, max_len: int = 220, first_clause_end: int = 12):
         self.buf = ""
         self.first = True
         self.first_clause_min = first_clause_min
         self.max_len = max_len
+        self.first_clause_end = first_clause_end
 
     def push(self, text: str) -> list[str]:
         self.buf += text
@@ -81,7 +108,7 @@ class SentenceSplitter:
                 c = None
                 for c in _CLAUSE_END.finditer(self.buf):
                     pass
-                if c and c.end() >= 15:
+                if c and c.end() >= self.first_clause_end:
                     cut = c.end()
             if cut is None and len(self.buf) > self.max_len:
                 space = self.buf.rfind(" ", 0, self.max_len)
@@ -114,6 +141,8 @@ def in_character(text: str, mode: str, chat: bool = False) -> str:
     global _OWNER
     if _OWNER is None:
         _OWNER = re.compile(r"(?i)\b" + r"\s+".join(map(re.escape, config.OWNER_NAME.split())) + r"\b")
+    # a piece cut at a comma ("short, sweet, and ...") goes on lowercase; only a sentence start gets a capital
+    continues = text[:1].islower() and not _BEEPS.match(text)
     if not chat:
         text = _OWNER.sub("sir", text)
 
@@ -128,6 +157,27 @@ def in_character(text: str, mode: str, chat: bool = False) -> str:
     text = re.sub(r"^[,.!?…\s]+", "", text)
     text = re.sub(r",\s*([.!?…])", r"\1", text)
     text = re.sub(r"(?<![.])([.!?])\.(?![.])", r"\1", text)    # "minutes. Beep." -> "minutes." (keeps "...")
-    if text and text[0].islower() and not chat:
+    if text and text[0].islower() and not chat and not continues:
         text = text[0].upper() + text[1:]
     return "" if not re.search(r"\w", text) else text
+
+
+_SIR_ALONE = re.compile(r"(?i)^\W*sir\W*$")
+_SIR_LEAD = re.compile(r"(?i)^(\W*)sir\s*[,.!]\s*")
+_SIR_TAIL = re.compile(r"(?i)[,.]?\s+sir(?=\s*[.!?…]|\s*$)")
+
+
+def has_sir(text: str) -> bool:
+    return re.search(r"(?i)\bsir\b", text) is not None
+
+
+def drop_sir(text: str) -> str:
+    """ "Got it, sir." -> "Got it." / "Sir, she's mad." -> "She's mad." / "Sir." -> "" (locked in mode said "sir" in
+    nearly every reply even when told not to; conversation.py keeps it in only now and then)."""
+    if _SIR_ALONE.match(text):
+        return ""
+    lead = _SIR_LEAD.match(text)
+    if lead:
+        rest = text[lead.end():]
+        text = lead.group(1) + rest[:1].upper() + rest[1:]
+    return _SIR_TAIL.sub("", text).strip()

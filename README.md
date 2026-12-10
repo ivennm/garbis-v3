@@ -31,6 +31,15 @@ curl localhost:8765/health        # {"ready": true, "stt_device": "cuda", ...}
 ```
 The unit runs as `iven` from the venv, after Ollama, and restarts on failure. If the code moves, edit the paths in `garbis.service`.
 
+Internet search (SearXNG in Docker, reachable from mc-server only):
+```bash
+cd ~/code/projects/garbis/garbis-v3/garbis/server/searxng
+echo "SEARXNG_SECRET=$(openssl rand -hex 32)" > .env && chmod 600 .env
+docker compose up -d
+curl -s 'http://127.0.0.1:8888/search?q=test&format=json' | head -c 200
+```
+`GARBIS_SEARCH=0` in `server/.env` turns search off.
+
 ## 2. Install the app (Mac and Windows)
 
 **Easiest: download the installers from GitHub.** Pushing a version tag makes GitHub build both installers and put them on a **draft** release:
@@ -77,10 +86,14 @@ The Mac build is ad-hoc signed (no Apple certificate), so macOS may ask for the 
 - Voice: "hey garbis …", "garbis, stop", "garbis lock in" (locked in mode), "garbis lock out" (regular mode), "garbis clip that".
 - **Two modes:** *Regular* (llama3.2: quick, funny, "beep boop", calls you Supreme Master Leader Sama, US voice) and *Locked in* (qwen3:4b: calm butler-like wit, calls you "sir", no robot sounds, deeper British voice). Locked in changes his tone, not what he can do: poems, jokes and silly requests still work. While switching, the window shows "Locking in…" / "Locking out…".
 - Say "garbis" at the start or end to talk **to** him. If his name just comes up mid-sentence, he decides whether to chime in (a joke, or a question he can answer) and otherwise stays quiet; the transcript marks it **mentioned**.
-- After he answers, you have 3 s to reply without saying "garbis".
+- After he answers, keep talking without saying "garbis": you have 8 s to start your reply (12 s if he asked you something). Say "thanks" or "that's all" to end it. "garbis, forget everything" wipes his conversation memory.
 - **Screen vision:** ask "garbis, what am I looking at?", "can you see my screen?", "garbis, is this game any good?". He says a quick "let me take a look…" line (different ones in regular and locked in mode), adds a "hmm, this appears to be…" if the answer is slow, then answers about your **main monitor** about 7 s after you asked. The eye icon (corner, settings, tray) turns it on or off. While it's on, the app sends a small screenshot every 5 s; the server keeps only the latest one, in memory, and only looks when you ask.
 - **He works out when to look:** you don't need the exact phrases. "This" pointing at a thing ("is this skin rare?", "who made this?", "how do I fix this code?") and words like "my outfit", "rate this", "browser" or "going on here" make him look right away. In locked in mode, vaguer ones ("what's that guy doing?") get a quick (~0.9 s) check first. "This song", "this week" and "that was hilarious" don't trigger a look. Chat and clips work the same way: "garbis, what are the viewers up to?", "did anyone say anything?", "garbis, record that" / "save that moment" (these need "garbis"; "clip that" works on its own).
-- **Posting in chat:** "garbis, say hi to chat", "garbis, type something funny in the chat", "garbis, ask chat what I should play next", "garbis, type in chat gg everyone". With type / write / post / send and your own words ("type test in the chat") he posts exactly those words; when you describe it ("something funny") or use say / tell / ask, he writes it. He posts it as the bot account and says "Posted in chat: …". Needs "garbis" every time, mic only (guests can't), goes through the word filter, no links, 200 characters max, one post per 5 s.
+- **Internet search:** "garbis, who won the game last night?", "garbis, look up the price of bitcoin", "garbis, when does the new season come out?". He says "let me look that up…", searches (SearXNG on mc-server, about 3 s to the answer) and answers from the top results, or says he couldn't find it instead of making something up. In locked in mode, vaguer questions ("is he still the CEO?") get a quick check first. Guests can't make him search: he asks you "should I look that up?" and a plain yes or no decides.
+- **Posting in chat:** "garbis, say hi to chat", "garbis, type something funny in the chat", "garbis, ask chat what I should play next", "garbis, type in chat gg everyone". With type / write / post / send and your own words ("type test in the chat") he posts exactly those words; when you describe it ("something funny") or use say / tell / ask, he writes it. He posts it as the bot account and just says "Done." (the message is in chat). Needs "garbis" every time, mic only (guests can't), goes through the word filter, no links, 200 characters max, one post per 5 s.
+- **Stream title and game:** "garbis, change the title to Elden Ring blind run" sets exactly your words. "garbis, make the title something funny" means he writes it. "garbis, change the game to Elden Ring" fixes misheard names first ("gta five" → Grand Theft Auto V), then picks the Twitch category. "garbis, what's my title?" reads the title and game. Needs "garbis", mic only. Titles go through the word filter and lose links; 140 characters max. He says what he set, so you can hear if it's wrong.
+- **Banning chatters:** he watches chat and flags slurs, hate, threats and spam right away, and while he's free the AI checks the rest one message at a time. He asks "Heads up, X is spamming. Should I ban them?" and you just say "yes" or "no" (no "garbis" needed for 15 s). Switches (need "garbis", mic only, remembered across restarts): "garbis, auto ban on / off" (on: slurs, hate, threats and obvious spam get banned without asking; what only the AI suspects is still asked), "garbis, read out loud mode off / on" (off: flags go quietly into the log). "garbis, read the ban log" asks about everyone waiting, "garbis, unban them" undoes the last ban. Mods, VIPs and you are never flagged. The bot account must be a mod in your channel.
+- **Chat commands on/off:** "garbis, turn off chat commands" / "garbis, turn on chat commands" (mic only, needs "garbis"), or the chat bubble button / tray checkbox. Off: viewers' `@garbis` messages get no answer (in chat or out loud) and "what's chat saying" is refused. Posting to chat yourself, moderation and stream thank-yous keep working.
 - Open on a second device: it takes over (the first shows **Use here**). Close it, and the first takes back over by itself.
 
 **Desktop audio fallback (Mac):** if system audio capture won't work, install [BlackHole](https://existential.audio/blackhole/) (2ch). Make a Multi-Output Device in Audio MIDI Setup (your speakers/headphones + BlackHole) and use it as the system output. Then pick **BlackHole 2ch** as the desktop audio **Source** in Garbis's settings.
@@ -95,7 +108,8 @@ The Mac build is ad-hoc signed (no Apple certificate), so macOS may ask for the 
 | Slow first answer after a long break | Normal: the model unloads after 60 min idle and takes a few seconds to load again |
 | He mishears "garbis" | Add the mishearing to `MISHEARD_GARBIS` in `server/garbis_server/config.py` (see the transcript or the logs) |
 | "stop" doesn't stop him | Headphones, and echo cancellation **off** (settings) |
-| Logs | `journalctl -u garbis -f` (every heard phrase, the action, and a `[timing]` line per reply) |
+| Logs | `journalctl -u garbis -f` (every heard phrase, the action, and a `[timing]` line per reply). What you said and what he answered, plus flags and bans: `server/logs/YYYY-MM-DD.log`, one file per day |
+| He flagged someone who was fine | Say "no". For something he keeps getting wrong, tune `MOD_CONFIRM_PROMPT` in `config.py`; for a word that shouldn't count as severe, move it out of the slurs / hate / threats sections of the word list |
 | Reset Garbis's memory | `sudo systemctl stop garbis`, delete `server/data/memory.json` (and `state.json` for the mode), start it again |
 
 `/health` shows `ready`, `mode`, `model`, `stt_device` (`cuda`, or `cpu` if the GPU load failed), the active device, and the memory size.

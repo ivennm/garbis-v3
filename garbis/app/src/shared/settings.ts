@@ -15,7 +15,8 @@ export const DEFAULT_SETTINGS: Settings = {
   desktopAudio: true,
   desktopDeviceId: '',
   startInTray: false,
-  screenVision: true // "always watching" (2026-11-20): Garbis only looks when asked
+  screenVision: true, // "always watching" (2026-11-20): Garbis only looks when asked
+  chatEnabled: true // reads Twitch chat when asked + answers viewers' @garbis messages
 }
 
 /** Merges anything (a parsed settings file, a patch) onto the defaults, keeping only well-typed fields. */

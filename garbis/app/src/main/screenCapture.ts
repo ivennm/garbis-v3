@@ -1,6 +1,6 @@
 /**
- * Screen vision (2026-11-20): a JPEG of the MAIN monitor, scaled down (768 px wide reads text well and keeps
- * the vision model at ~4 s on the GTX 1650). The renderer sends one every few seconds and on request; the
+ * Screen vision (2026-11-20): a JPEG of the MAIN monitor, scaled down to the width the renderer asks for (1920 px
+ * since 2026-12-09; 768 missed small details). The renderer sends one every few seconds and on request; the
  * server only keeps the latest in RAM and only looks at it when you ask about your screen.
  *
  * macOS: needs the Screen & System Audio Recording permission. Without it, desktopCapturer returns only the

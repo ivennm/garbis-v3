@@ -16,7 +16,7 @@ import ollama
 
 from . import config
 from .memory import Memory
-from .speech import SentenceSplitter
+from .speech import BracketDropper, SentenceSplitter
 
 log = logging.getLogger(__name__)
 
@@ -43,15 +43,18 @@ class Brain:
 
     def _options(self, **extra) -> dict:
         s = self.spec
-        return {"num_ctx": s["num_ctx"], "temperature": s["temperature"], "num_predict": s["num_predict"], **extra}
+        return {"num_ctx": s["num_ctx"], "temperature": s["temperature"], "num_predict": s["num_predict"],
+                "num_gpu": config.OLLAMA_NUM_GPU, **extra}
 
     def _history(self) -> list[dict]:
         return [{"role": "system", "content": self.spec["system"]}] + [dict(m) for m in self.memory.messages]
 
-    def messages(self, text: str, source: str, context: str = "") -> list[dict]:
+    def messages(self, text: str, source: str, context: str = "", long: bool = False) -> list[dict]:
         """`context` (e.g. recent chat) wraps this message only; memory keeps just `text`. If it contains
         "{question}", the question goes there (instructions after it), otherwise in front of it."""
         reminder = self.spec.get("reminder", "")       # locked in mode's style nudge; never stored in memory
+        if not context:                                # searches / chat recaps set their own length
+            reminder = (config.LONG_REMINDER if long else config.BRIEF_REMINDER) + reminder
         question = tag(text, source)
         if not context and re.search(r"\b(chat|chats|twitch)\b", text.lower()):
             reminder = config.CHAT_AWARE_REMINDER + reminder
@@ -60,7 +63,8 @@ class Brain:
 
     async def warmup(self):
         """Loads the current model into video memory (an empty generate)."""
-        await self.client.generate(model=self.model, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE)
+        await self.client.generate(model=self.model, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
+                                   options={"num_ctx": self.spec["num_ctx"], "num_gpu": config.OLLAMA_NUM_GPU})
         log.info("brain: %s loaded (%s mode)", self.model, self.mode)
 
     async def reprime(self):
@@ -105,6 +109,46 @@ class Brain:
         )
         return reply["message"]["content"]
 
+    async def reply_to_viewer(self, prompt: str) -> str:
+        """A chat reply to "@garbis ..." (viewers.py; raw, the caller cleans and filters it). Same prefix as a
+        real turn, so the cache holds; not remembered."""
+        messages = self._history() + [{"role": "user", "content": prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=80),
+        )
+        return reply["message"]["content"]
+
+    async def compose_title(self, text: str, game: str) -> str:
+        """The stream title for "garbis, make the title something funny" (raw; the caller cleans it)."""
+        prompt = config.TITLE_PROMPT.replace("{game}", game or "unknown")
+        messages = self._history() + [{"role": "user", "content": tag(text, "mic") + prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=60),
+        )
+        return reply["message"]["content"]
+
+    async def game_name(self, heard: str) -> str:
+        """Whisper's "eldon ring" / "gta five" -> "Elden Ring" / "Grand Theft Auto V" (searched on Twitch next)."""
+        messages = self._history() + [{"role": "user", "content": config.GAME_NAME_PROMPT.replace("{query}", heard)}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=20, temperature=0.0),
+        )
+        lines = [ln.strip() for ln in reply["message"]["content"].splitlines() if ln.strip()]
+        return lines[0].strip('"\'“”.').strip() if lines else heard
+
+    async def moderate(self, prompt: str, num_predict: int = 40) -> str:
+        """moderation.py's look at recent chat ("3 spam, 7 harassment" / "NONE"). Same prefix as a real turn
+        (system prompt + memory), so the prompt cache holds and the next answer is still quick."""
+        messages = self._history() + [{"role": "user", "content": prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=num_predict, temperature=0.0),
+        )
+        return reply["message"]["content"]
+
     async def route(self, text: str, source: str) -> str:
         """Smart routing: "LOOK" or "ANSWER" for a hinted message that didn't match an exact phrase.
         Same prefix as a real turn (system prompt + memory), so it only reads the new message."""
@@ -116,13 +160,24 @@ class Brain:
         words = re.findall(r"[A-Z]+", reply["message"]["content"].upper())
         return "LOOK" if words and words[0] in ("YES", "LOOK") else "ANSWER"
 
+    async def should_search(self, text: str, source: str) -> bool:
+        """Locked in: does this hinted question need the internet (config.SEARCH_ROUTE_PROMPT)? Same prefix as a
+        real turn, so the cache holds."""
+        messages = self._history() + [{"role": "user", "content": tag(text, source) + config.SEARCH_ROUTE_PROMPT}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.0),
+        )
+        words = re.findall(r"[A-Z]+", reply["message"]["content"].upper())
+        return bool(words) and words[0] in ("YES", "SEARCH")
+
     async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
-                               context: str = "") -> AsyncIterator[str]:
+                               context: str = "", long: bool = False) -> AsyncIterator[str]:
         """With `image` (a JPEG of the screen), the vision model answers instead; call restore() afterwards."""
         # Cancelling the task that iterates this closes the HTTP stream,
         # which makes Ollama stop generating immediately.
         if image is None:
-            model, messages, options = self.model, self.messages(text, source, context), self._options()
+            model, messages, options = self.model, self.messages(text, source, context, long), self._options()
         else:
             self.vision_used = True
             # its own short prompt, no memory (see config.VISION_SYSTEM); the reply still goes into memory
@@ -137,12 +192,23 @@ class Brain:
             keep_alive=config.OLLAMA_KEEP_ALIVE,
             options=options,
         )
-        splitter = SentenceSplitter()
-        async for part in stream:
-            for sentence in splitter.push(part["message"]["content"] or ""):
+        splitter, brackets = SentenceSplitter(), BracketDropper()
+        try:
+            async for part in stream:
+                for sentence in splitter.push(brackets.push(part["message"]["content"] or "")):
+                    yield sentence
+            for sentence in splitter.flush():
                 yield sentence
-        for sentence in splitter.flush():
-            yield sentence
+        finally:
+            # closed early (conversation.capped hit the sentence limit): close the HTTP stream now so Ollama
+            # stops generating, instead of whenever the garbage collector gets to it
+            aclose = getattr(stream, "aclose", None)
+            if aclose:
+                await aclose()
+
+    def forget(self):
+        """ "garbis, forget everything": an empty memory (the caller saves it and re-primes the cache)."""
+        self.memory.messages = []
 
     def remember(self, text: str, source: str, said: str) -> bool:
         """Returns True if old memory was dropped (caller re-primes when idle)."""

@@ -51,9 +51,13 @@ garbis-v3/
     │   │   ├── memory.py           chat-message memory, saved to disk
     │   │   ├── speech.py           SentenceSplitter + text cleanup for TTS (emoji, markdown, math)
     │   │   ├── tts.py              edge-tts → mp3 bytes
-    │   │   └── commands.py         "clip that", mode switching
+    │   │   ├── commands.py         "clip that", mode switching, moderation switches, title / game
+    │   │   ├── moderation.py       watches chat for people to ban: checks, asking, auto ban (see §8b)
+    │   │   ├── search.py           internet search through SearXNG: query, results, context (see §8c)
+    │   │   └── transcript.py       daily conversation logs (logs/YYYY-MM-DD.log)
     │   ├── static/test.html        browser test page (mic in, voice out, no Electron)
-    │   ├── data/                   memory.json, state.json (git-ignored)
+    │   ├── data/                   memory.json, state.json, mod_flags.json (git-ignored)
+    │   ├── logs/                   one file per day: what you said, his replies, flags and bans (git-ignored)
     │   └── tests/                  pytest
     └── app/
         ├── package.json · electron.vite.config.ts · electron-builder.yml · tsconfig*.json
@@ -214,6 +218,7 @@ Audio upstream is about 32 KB/s per source.
 | `clip_started` | `turn_id, seq` | a clip begins playing |
 | `clip_ended` | `turn_id, seq, interrupted` | a clip finished or was cut |
 | `mic_muted` | `muted` | so the server doesn't wait on a muted mic |
+| `chat_off` | `off` | the chat button: no "what's chat saying" recaps, no answers to viewers' `@garbis` messages; sent on welcome and on every change |
 | `screen_unavailable` | `request_id, reason` | screen vision is off, or the capture failed (e.g. no macOS permission) |
 
 ### 5.3 Server → app
@@ -222,11 +227,12 @@ Audio upstream is about 32 KB/s per source.
 | `welcome` | `server_version, protocol, mode, mode_status` | reply to a valid `hello` |
 | `session` | `active, active_device` | sent on connect and whenever the active app changes |
 | `state` | `state: idle\|listen\|think\|speak, source?` | drives the face |
-| `heard` | `source, text, action` | `action`: `reply`, `ignored`, `stop`, `merged`, `command`, `followup`, `mentioned` |
+| `heard` | `source, text, action` | `action`: `reply`, `ignored`, `stop`, `merged`, `command`, `followup`, `mentioned`, `ended` |
 | `say` | `turn_id, seq, text` | sent just before the `0x10` clip with the same ids |
 | `turn_end` | `turn_id` | no more clips for this turn |
 | `stop_audio` | `turn_id` | cut playback now |
 | `mode` | `mode, status: loading\|ready, model` | |
+| `chat_off` | `off` | "garbis, turn off / on chat commands" flipped the chat switch: the app saves it and updates the button |
 | `timing` | `turn_id, heard_s, first_text_s, first_audio_s, total_s` | first-audio time comes from `clip_started` |
 | `error` | `code, message` | e.g. `bad_token` (then the server closes), `brain_down` |
 | `capture_screen` | `request_id` | send a fresh screenshot now (a screen question came in) |
@@ -239,7 +245,9 @@ Audio upstream is about 32 KB/s per source.
 
 **This behavior doesn't change** (v2 `conversation.py`, CHANGELOG v2.2):
 - **Wake word:** "garbis", with fuzzy fixes for mishearings plus "Garbies" / "Garby's".
-- **Follow-up window:** 3 s from the mic with no wake word (4 s in v2). It only opens if Garbis actually said something.
+- **Conversation mode / follow-up window (2026-12-08):** after he answers, you can keep talking from the mic with no wake word: 8 s (`FOLLOWUP_SECONDS`), 12 s if his reply ended with a question, 3 s after a fixed line like "Clip made!". Counted from when you *start* your next phrase, and every reply re-opens it, so a back-and-forth can run on. It only opens if Garbis actually said something. In the window, "thanks" / "nothing" / "that's all" (`CONVO_END_PHRASES`, also with "garbis") close it with no reply (action `ended`), and a bare reaction ("haha", "epic", "oh my god", `REACTION_WORDS`) is ignored unless he just asked a question.
+- **Reply length cap:** spoken replies are cut off in code after 2 sentences (`REPLY_MAX_SENTENCES`), 3 for searches / chat recaps, 10 when you ask for a story, explanation, steps... (`LONG_ASKS`, and follow-ups to a story stay long; those get `LONG_REMINDER` instead of `BRIEF_REMINDER`). A repeated sentence ends the reply (stuck loops), and tacked-on filler ("Thanks. Got it.", `FILLER_PIECES`) is dropped. The per-turn reminder is ~10 tokens (each uncached token costs ~6.5 ms on the GTX 1650; the old ~60-token reminders were 0.35 s of every first word). Every request sends `num_gpu: 99` (`OLLAMA_NUM_GPU`): Ollama 0.40 otherwise put 14% of qwen3:4b-instruct on the CPU with 1.4 GB of VRAM free. `bench/model_bench.py` compares talking models on first-word time, length, padding, refusals and stories. The Ollama stream is closed at the cap, so generation stops too.
+- **In a conversation** (follow-up window open), "garbis" anywhere counts as talking to him, so does "garbis, ...?" any time, and the LLM look/search checks are skipped (~1 s each, and they misrouted). Locked in keeps "sir" in at most one reply in `SIR_EVERY_TURNS`.
 - **Addressed vs. mentioned (v3, 2026-11-20):** "garbis" in the first 3 or last 2 words (or in a short phrase) means you're talking *to* him, so he answers. "garbis" mid-sentence means he was mentioned in passing: a quick YES/NO check with the same prompt prefix (so the cache holds, about 0.2 s) decides whether to chime in (funny, or a question he can answer). On NO he stays silent: no thinking face, no memory, no follow-up window. The `heard` action is `mentioned`. Low mode uses a rubric prompt; high mode a stricter one (qwen was too eager with the rubric).
 - **Stop phrases** cut Garbis off. **Anything else said while he talks is ignored.**
 - **Merging:** "garbis" … "what's 5+5" becomes one question if he hasn't started speaking yet.
@@ -312,11 +320,29 @@ The "make up a number" sentence is **only in low mode** (PLAN.md §5).
   1. The `heard` action is `look`.
   2. Garbis says **"Ooh, let me look, beep boop."** right away.
   3. The server asks for a fresh shot (`capture_screen`; waits 2 s, then falls back to the latest one if under 30 s old).
-  4. **qwen3-vl:2b-instruct** answers with its own short prompt and no memory. The answer still goes into memory.
+  4. **qwen3.5:2b** (qwen3-vl:2b-instruct until 2026-12-08: ~15 s a look on Ollama 0.40, vs 5.1 s) answers with its own short prompt and no memory. The answer still goes into memory.
   5. Once Garbis is idle, the mode's model reloads and re-primes in the background.
 - **Measured (GTX 1650):** the look line plays about 0.3 s after you stop talking, and the answer comes about 7–8 s after (model swap + reading the image). The next normal answer is back to about 1.4 s.
 - **Why not a vision model all the time:** as the everyday low-mode model, qwen3-vl:2b parroted its memory, joked worse and chimed in wrongly (5/8), and a screenshot on every reply added about 4 s per answer. qwen3-vl:4b came back empty (thinking model), qwen2.5vl:3b timed out, and moondream was vague.
 - **When he can't look,** the line matches the reason: screen vision off, the macOS Screen Recording permission missing, or the capture failed.
+
+## 8b. Chat moderation (added 2026-11-23)
+
+Every chat message (the word filter's hidden ones too) goes to `Moderator.on_chat` through `ChatReader.on_any`. The broadcaster, mods, VIPs and staff (from the message's badges) are skipped.
+
+- **Sure** (right away): a word from the **severe** sections of the word list (slurs, hate, self-harm / threats; `MOD_SEVERE_SECTIONS`), a viewer-bot ad (`MOD_SPAM_PHRASES`, exact bot wording only), the same message 4 times in 60 s (12+ characters), or 3 messages with links in 60 s.
+- **Suspected** (AI): while Garbis is free (no turn, you're not talking), each other message of 3+ words, with a link, or with a mild word gets a YES/NO + reason question (`MOD_CONFIRM_PROMPT`). It uses the same prefix as a real turn, so the prompt cache holds. It runs one message at a time and stops as soon as you talk.
+- **Two switches** in `state.json`: **auto ban** (off by default) bans sure cases on its own. Suspected ones are always asked: the small model alone never bans anyone. **Read out loud** (on by default) asks right away ("Heads up, X is spamming. Should I ban them?"). A short yes/no in the next 15 s counts without "garbis", and stream-event thank-yous wait until it's answered. With it off, flags wait in `data/mod_flags.json` until "garbis, read the ban log".
+- **Bans** are permanent Helix bans as the bot (`moderator:manage:banned_users`); "garbis, unban them" undoes the last one. Everything is also written to the day's log in `logs/`.
+- **Measured (qwen3:4b, GTX 1650):** about 1 s per checked message. 34/34 right on the test set: threats, spam links, sexual and hate caught; "pog", "you suck at this lol" and "worst stream ever" left alone. Asking about a numbered list of messages at once was faster but picked near-random numbers, so it was dropped. Regular mode (llama3.2) is untested.
+
+## 8c. Internet search (added 2026-11-26)
+
+- **SearXNG** runs in Docker on mc-server (`server/searxng/`: compose file, settings, and a gitignored `.env` with its secret key), on `127.0.0.1:8888` only, with JSON output on. The server asks `GET /search?q=…&format=json` through `search.Searcher` (httpx, 3 s timeout).
+- **When he searches (mic):** `SEARCH_PHRASES` ("look up", "search", "google", "weather", "score", "news", "price of", "who won", "release date", "come out", …) search right away in both modes, checked before the screen phrases. In locked in, a question with a `SEARCH_HINTS` word ("still", "new", "today", "who is", "how old", …) gets a one-word SEARCH / CHAT check (`SEARCH_ROUTE_PROMPT`, same prefix as a real turn) through the routing path. Regular mode has no check, because llama3.2 was unreliable at routing.
+- **Guests** (desktop audio) never search on their own. A guest question with a search phrase makes him ask "should I look that up?". A short yes/no from the mic in the next 15 s counts without "garbis". Yes: he searches and answers it as the guest's question. No: "Okay, skipping that one.", and he doesn't answer from memory either.
+- **The turn:** a filler line (`SEARCH_LINES`) plays while it searches. `search_query()` strips the wake word and lead-ins ("can you look up …") and turns "this year" into the year. The top 3 results (answers and infoboxes first, 160 characters each, word-filtered, no links) and today's date go in as that turn's context (`SEARCH_CONTEXT`), so memory and the prompt cache are untouched. He's told to answer only from them and to say when they don't have it, which overrides regular mode's "make up a number". If the search fails or finds nothing, he says so without calling the model.
+- **Measured (qwen3:4b, GTX 1650, 2026-11-26):** the search takes ~0.75 s. Reading the results costs ~1.5 s more prompt time (~6.5 ms per token on this GPU, which is why the context is kept short), so the first answer sentence comes ~3 s after you stop talking, with the filler line playing meanwhile. The SEARCH / CHAT check: 27/28 on `bench/search_bench.py` with none searched wrongly, ~0.8 s. YES/NO wordings leaned hard to NO (10–13/20). Regular mode's answers from results are untested.
 
 ## 9. Text for speech
 
@@ -360,3 +386,7 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-11-19 | Clips sent ahead, app queues them | No network gap between sentences |
 | 2026-11-19 | App gates desktop audio during playback | The app knows exact playback times; the server can only see them after network delay |
 | 2026-11-19 | Code lives on the server; Electron runs on the Mac or PC from a checkout | The server has no screen; you SSH in to edit |
+| 2026-11-23 | Daily conversation logs in `server/logs/` | One file per day of what you said and his replies, readable without journalctl |
+| 2026-11-23 | Auto ban only for sure cases; AI suspicions are always asked | A 4B model misreads jokes; a wrong permanent ban costs a real viewer |
+| 2026-11-23 | Game names go through the AI before the Twitch search | Twitch's search for whisper's "eldon ring" doesn't even list Elden Ring; the AI's fix got 14/14 (~0.5 s) |
+| 2026-11-23 | AI checks one message at a time (YES/NO + reason) | The whole-list prompt flagged "pog" and missed a threat; per message was 34/34 |

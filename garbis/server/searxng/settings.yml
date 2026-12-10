@@ -1,0 +1,19 @@
+# Only what Garbis needs on top of SearXNG's defaults.
+use_default_settings: true
+
+general:
+  instance_name: "garbis-search"
+
+server:
+  limiter: false          # local only, nobody else can reach it
+  image_proxy: false
+  public_instance: false
+
+search:
+  safe_search: 1          # moderate: results can end up read out on stream
+  formats:
+    - html
+    - json                # what search.py asks for
+
+outgoing:
+  request_timeout: 2.0

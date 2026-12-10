@@ -21,6 +21,7 @@ export interface Settings {
   desktopDeviceId: string // '' = system audio loopback; else an input device such as BlackHole
   startInTray: boolean // launch hidden; Garbis listens from the tray (M4)
   screenVision: boolean // send the main monitor every few seconds so Garbis can look when asked
+  chatEnabled: boolean // off: Garbis doesn't read Twitch chat or answer viewers' @garbis messages
 }
 
 /** A screenshot of the main monitor for screen vision (JPEG), or why there isn't one. */
@@ -41,6 +42,7 @@ export interface TrayState {
   muted: boolean
   desktopAudio: boolean
   screenVision: boolean
+  chatEnabled: boolean
   transcriptOpen: boolean
 }
 
@@ -51,6 +53,7 @@ export type TrayAction =
   | 'toggle-mute'
   | 'toggle-desktop'
   | 'toggle-screen'
+  | 'toggle-chat'
   | 'toggle-transcript'
 
 /** Where the app's own update stands (main/updater.ts), shown in settings and the tray. */

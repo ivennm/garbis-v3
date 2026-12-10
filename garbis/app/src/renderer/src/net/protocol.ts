@@ -25,6 +25,7 @@ export type ServerMessage =
   | { type: 'turn_end'; turn_id: number }
   | { type: 'stop_audio'; turn_id: number }
   | { type: 'mode'; mode: Mode; status: ModeStatus; model: string }
+  | { type: 'chat_off'; off: boolean } // "garbis, turn off/on chat commands"
   | {
       type: 'timing'
       turn_id: number
@@ -52,6 +53,7 @@ export type ClientMessage =
   | { type: 'clip_started'; turn_id: number; seq: number }
   | { type: 'clip_ended'; turn_id: number; seq: number; interrupted: boolean }
   | { type: 'mic_muted'; muted: boolean }
+  | { type: 'chat_off'; off: boolean }
   | { type: 'screen_unavailable'; request_id: number; reason: string }
 
 /** Error codes after which the server closes the socket and retrying won't help. */

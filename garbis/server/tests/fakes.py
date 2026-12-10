@@ -77,6 +77,7 @@ class FakeBrain:
         self.chime_asked: list[str] = []
         self.images: list[bytes | None] = []          # image passed to each stream_sentences call
         self.contexts: list[str] = []                 # context passed to each stream_sentences call
+        self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
         self.route_answer = "ANSWER"                  # what route() says
         self.spec = {"route": True}                   # smart routing on (like locked in mode)
@@ -84,8 +85,14 @@ class FakeBrain:
         self.routed: list[str] = []
         self.chat_message = '"Hello chat, beep boop!"'   # what compose_chat() writes
         self.composed: list[str] = []
+        self.game_names: dict[str, str] = {}          # what game_name() corrects ("eldon ring" -> "Elden Ring")
+        self.mod_yes: dict[str, str] = {}             # moderation YES/NO: message text -> reason it says YES with
+        self.moderated: list[str] = []
+        self.search_answer = False                    # what should_search() says
+        self.search_asked: list[str] = []
 
-    async def stream_sentences(self, text, source, image=None, context=""):
+    async def stream_sentences(self, text, source, image=None, context="", long=False):
+        self.longs.append(long)
         self.images.append(image)
         self.contexts.append(context)
         if self.fail:
@@ -102,12 +109,25 @@ class FakeBrain:
             raise ConnectionError("ollama down")
         return self.chat_message
 
+    async def moderate(self, prompt, num_predict=40):
+        self.moderated.append(prompt)
+        await asyncio.sleep(0)
+        return next((f"YES — {why}" for bad, why in self.mod_yes.items() if bad in prompt), "NO")
+
+    async def game_name(self, heard):
+        return self.game_names.get(heard, heard)
+
     async def route(self, text, source):
         self.routed.append(text)
         await asyncio.sleep(0)
         if self.route_fail:
             raise ConnectionError("ollama down")
         return self.route_answer
+
+    async def should_search(self, text, source):
+        self.search_asked.append(text)
+        await asyncio.sleep(0)
+        return self.search_answer
 
     async def should_chime_in(self, text, source):
         self.chime_asked.append(text)
@@ -148,12 +168,31 @@ class FakeSTT:
         return audio
 
 
-def make_garbis(brain=None, app=None, transcript=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
+class FakeSearcher:
+    """search.Searcher without SearXNG: returns `results`, or raises if `fail`."""
+
+    def __init__(self, results=None):
+        from garbis_server.search import Result
+        self.results = results if results is not None else [Result("Super Bowl LX", "Seattle beat New England 29-13.")]
+        self.fail = False
+        self.queries: list[str] = []
+
+    async def search(self, query):
+        from garbis_server.search import SearchError
+        self.queries.append(query)
+        await asyncio.sleep(0)
+        if self.fail:
+            raise SearchError("ConnectError: down")
+        return self.results
+
+
+def make_garbis(brain=None, app=None, transcript=None, searcher=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
     app = app or FakeApp()
     brain = brain or FakeBrain()
     voice = FakeVoice()
     player = RemotePlayer(app.post)
     app.player = player
-    g = Garbis(RemoteUI(app.post), brain, voice, player, FakeSTT(), Commands(), app.post, transcript=transcript)
+    g = Garbis(RemoteUI(app.post), brain, voice, player, FakeSTT(), Commands(), app.post, transcript=transcript,
+               searcher=searcher)
     app.garbis = g
     return g, app, brain, voice

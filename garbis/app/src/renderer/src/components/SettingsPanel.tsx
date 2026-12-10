@@ -265,7 +265,7 @@ export default function SettingsPanel() {
           <input type="checkbox" checked={draft.screenVision} onChange={(e) => set('screenVision', e.target.checked)} />
           Garbis can see my main monitor{' '}
           <span className="hint">
-            (a small screenshot every 5 s, kept only in the server's memory; he looks only when you ask, like "what am I
+            (a screenshot every 5 s, kept only in the server's memory; he looks only when you ask, like "what am I
             looking at?")
           </span>
         </label>

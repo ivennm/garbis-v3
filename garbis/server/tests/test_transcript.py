@@ -55,11 +55,11 @@ async def test_interrupted_reply_is_tagged(tmp_path):
     t = Transcript(tmp_path)
     brain = FakeBrain(replies=[f"Sentence {i}." for i in range(8)])
     g, app, _, _ = make_garbis(brain, FakeApp(play_time=0.2), transcript=t)
-    await hear(g, "garbis tell me a long story")
+    await hear(g, "hey garbis tell me a long story")
     await until(lambda: g.turn is not None and g.turn.spoken)
     await hear(g, "stop")
     await idle(g)
     body = _bodies(t)
-    assert body[0] == "You: garbis tell me a long story"
+    assert body[0] == "You: hey garbis tell me a long story"
     assert "You: stop  [stop]" in body
     assert body[-1].startswith("Garbis: Sentence 0.") and body[-1].endswith("[interrupted]")
