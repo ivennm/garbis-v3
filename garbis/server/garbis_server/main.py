@@ -29,6 +29,7 @@ from .transcript import Transcript
 from .tts import Voice
 from .twitch import ChatReader, Twitch
 from .viewers import Viewers
+from .voices import Voices
 
 log = logging.getLogger("garbis")
 
@@ -50,6 +51,7 @@ class Server:
         self.twitch = Twitch()
         self.chat = ChatReader(self.twitch)
         self.transcript = Transcript(config.LOG_DIR)
+        self.voices = Voices()
         self.garbis: Garbis | None = None
         self.moderator: Moderator | None = None
         self._bg: set[asyncio.Task] = set()
@@ -60,6 +62,7 @@ class Server:
             log.warning("GARBIS_TOKEN is not set in server/.env -- any device on the network can connect")
         await asyncio.to_thread(self.stt.load)                      # 1. whisper first
 
+        await asyncio.to_thread(self.voices.load)                   # who's talking (CPU, ~40 MB model)
         self.memory.load()                                          # 2. memory + mode
         state = store.read_json(config.DATA_DIR / STATE_FILE, {})
         self.brain = Brain(self.memory, mode=state.get("mode", config.DEFAULT_MODE))
@@ -76,6 +79,7 @@ class Server:
             self.stt, Commands(self.twitch), self.sessions.post,
             on_memory_changed=self._memory_changed, on_mode_changed=self._mode_changed, chat=self.chat,
             transcript=self.transcript, searcher=Searcher() if config.SEARCH_ENABLED else None,
+            voices=self.voices, switches=state.get("switches"), on_switches_changed=self._save_state,
         )
         self.sessions.handler = self.garbis
         self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)
@@ -127,6 +131,8 @@ class Server:
         state = {"mode": self.brain.mode}
         if self.moderator:
             state |= {"auto_ban": self.moderator.auto_ban, "read_out": self.moderator.read_out}
+        if self.garbis:
+            state["switches"] = dict(self.garbis.switches)
         self._spawn(asyncio.to_thread(store.write_json, config.DATA_DIR / STATE_FILE, state))
 
     async def _reprime_when_idle(self):
@@ -176,6 +182,7 @@ async def health():
         "memory_exchanges": server.memory.exchanges,
         "twitch_chat": server.chat.connected,
         "chat_messages_5min": len(server.chat.since(300)),
+        "voices": server.voices.names() if server.voices.ready else None,
     }
 
 

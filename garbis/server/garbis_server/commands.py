@@ -22,6 +22,12 @@ def match(text: str) -> Optional[str]:
     """Returns "clip", "chat_post", "chat", "chat_on"/"chat_off" (chat_switch), "mode_high" (locked in),
     "mode_low" (regular), a "mod_..." (moderation_command) or None."""
     phrase = _phrase(text)
+    voice = voice_command(text)
+    if voice:
+        return voice[0]
+    flip = switch_command(phrase)
+    if flip:
+        return flip
     mod = moderation_command(phrase)
     if mod:
         return mod
@@ -49,6 +55,44 @@ def match(text: str) -> Optional[str]:
     return None
 
 
+_NAME = r"([a-z][a-z-]{1,20})"
+_PRONOUNS = ("her", "his", "their", "them", "him", "this", "that", "the", "a", "your", "our")
+_VOICE_VERBS = r"(?:learn|remember|save|memorize|memorise|recognize|recognise)"
+
+
+def _voice_name(word: str) -> str:
+    """ "christy's" / "christys" -> "Christy"; "" for "my" / "her" / ... (no name in it)."""
+    if word in _PRONOUNS or word in ("my", "me", "garbis"):
+        return ""
+    name = word.removesuffix("'s")
+    if name == word and len(name) > 3 and name.endswith("s"):
+        name = name[:-1]                           # whisper's "christys voice"
+    return name.capitalize()
+
+
+def voice_command(text: str) -> Optional[tuple[str, str]]:
+    """Voices (2026-12-10, voices.py): ("voice_learn" | "voice_forget", name) with "" = mine, or ("voice_who", "").
+      "learn my voice", "garbis, learn Christy's voice", "this is Christy, learn her voice", "forget Sam's voice",
+      "whose voice is this", "who's talking", "do you know my voice"."""
+    p = _phrase(text)
+    if re.search(r"\b(?:whose voice|who'?s talking|who is talking|who'?s speaking|who is speaking|"
+                 r"do you know my voice|do you recognize my voice|who am i)\b", p):
+        return "voice_who", ""
+    for kind, verbs in (("voice_forget", r"(?:forget|delete|remove|erase)"), ("voice_learn", _VOICE_VERBS)):
+        m = re.search(rf"\b{verbs}\s+(?:the\s+voice\s+of\s+([a-z'-]+)|([a-z'-]+)\s+voice)\b", p)
+        if not m:
+            continue
+        word = m.group(1) or m.group(2)
+        if word in ("my", "me"):
+            return kind, ""
+        name = _voice_name(word)
+        if not name:                                 # "learn her voice": "this is Christy, ..." says who
+            intro = re.search(rf"\b(?:this is|meet|here'?s|it'?s)\s+{_NAME}\b", p)
+            name = _voice_name(intro.group(1)) if intro else ""
+        return (kind, name) if name else None
+    return None
+
+
 def twitch_chat(bare: str) -> bool:
     """ "chat" said as the Twitch chat, not the verb: "what's the chat about" yes, "let's chat about it" no."""
     words = bare.split()
@@ -70,6 +114,19 @@ def _switch(bare: str) -> Optional[bool]:
         return False
     if any(w in bare for w in _ON) or " mode " in bare:
         return True
+    return None
+
+
+def switch_command(phrase: str) -> Optional[str]:
+    """ "garbis, constant watch on" -> "switch:constant_watch:on", "turn off chatty mode" -> "switch:chatty:off"
+    (config.SWITCH_PHRASES). Checked before the chat switch: "chatty" isn't "chat commands"."""
+    bare = f" {phrase.replace(chr(39), '')} "
+    for name, phrases in config.SWITCH_PHRASES.items():
+        hit = next((p for p in phrases if f" {p} " in bare), None)
+        if hit is None:
+            continue
+        on = _switch(bare.replace(f" {hit} ", " mode " if hit.endswith("mode") else " "))   # "chatty mode" = on
+        return None if on is None else f"switch:{name}:{'on' if on else 'off'}"
     return None
 
 

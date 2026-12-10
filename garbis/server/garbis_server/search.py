@@ -4,7 +4,7 @@ Internet search (v3, 2026-11-26) through SearXNG on mc-server (server/searxng/, 
     "garbis, who won the super bowl" -> query "who won the super bowl" -> top few results (title + snippet,
     word-filtered) -> config.SEARCH_CONTEXT around the question for that one turn.
 
-Deciding *when* to search lives in conversation.py (wants_search / might_need_search); this file only asks.
+Deciding *when* to search lives in conversation.py (wants_search, or the brain's decide check); this file only asks.
 """
 import datetime
 import logging
@@ -44,11 +44,6 @@ def _has(text: str, phrases) -> bool:
 def wants_search(text: str) -> bool:
     """A clear "this needs the internet" phrase (config.SEARCH_PHRASES on word boundaries)."""
     return config.SEARCH_ENABLED and _has(text, config.SEARCH_PHRASES)
-
-
-def might_need_search(text: str) -> bool:
-    """A word that hints at fresh facts (config.SEARCH_HINTS): worth the quick YES/NO check in locked in."""
-    return config.SEARCH_ENABLED and _has(text, config.SEARCH_HINTS)
 
 
 def search_query(text: str, today: datetime.date | None = None) -> str:
@@ -107,12 +102,13 @@ def parse(data: dict, limit: int = config.SEARCH_MAX_RESULTS) -> list[Result]:
     return out[:limit]
 
 
-def context(results: list[Result], today: datetime.date | None = None) -> str:
-    """config.SEARCH_CONTEXT filled in; brain.messages() puts the question at {question}."""
+def context(results: list[Result], today: datetime.date | None = None, template: str = config.SEARCH_CONTEXT) -> str:
+    """config.SEARCH_CONTEXT (or another template, e.g. HEARD_SEARCH_CONTEXT) filled in; brain.messages() puts the
+    question at {question}."""
     today = today or datetime.date.today()
     lines = "\n".join(f"- {_cut(r.title, 50)}: {r.snippet}" for r in results)
     date = f"{today:%A}, {today:%B} {today.day}, {today.year}"
-    return config.SEARCH_CONTEXT.replace("{date}", date).replace("{results}", lines)
+    return template.replace("{date}", date).replace("{results}", lines)
 
 
 class Searcher:

@@ -12,7 +12,14 @@ const ACTION_LABEL: Record<string, string> = {
   merged: 'merged',
   command: 'command',
   mentioned: 'mentioned', // name came up mid-sentence; a Garbis line follows only if he chimed in
-  look: 'looked' // a question about the screen: he looked at a screenshot to answer
+  look: 'looked', // a question about the screen: he looked at a screenshot to answer
+  search: 'searched',
+  heard: 'about what he overheard',
+  'heard + search': 'checked what he overheard online',
+  'heard (decided)': 'about what he overheard',
+  'heard (nothing)': 'heard nothing',
+  refused: 'refused: not your voice',
+  'learning voice': 'learning a voice'
 }
 
 function time(at: number): string {
@@ -22,7 +29,17 @@ function time(at: number): string {
 function Line({ e }: { e: Entry }) {
   if (e.kind === 'timing') return <div className="t-timing">{e.text}</div>
   const who =
-    e.kind === 'said' ? 'Garbis' : e.kind === 'heard' ? (e.source === 'desktop' ? 'Guest' : 'You') : e.kind === 'error' ? '!' : '·'
+    e.kind === 'said'
+      ? 'Garbis'
+      : e.kind === 'heard'
+        ? e.source === 'desktop'
+          ? 'Guest'
+          : e.speaker
+            ? e.speaker[0].toUpperCase() + e.speaker.slice(1)
+            : 'You'
+        : e.kind === 'error'
+          ? '!'
+          : '·'
   return (
     <div className={`t-line t-${e.kind} ${e.kind === 'heard' && e.action === 'ignored' ? 't-dim' : ''}`}>
       <span className="t-time">{time(e.at)}</span>

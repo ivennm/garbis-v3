@@ -226,6 +226,7 @@ Audio upstream is about 32 KB/s per source.
 | `clip_ended` | `turn_id, seq, interrupted` | a clip finished or was cut |
 | `mic_muted` | `muted` | so the server doesn't wait on a muted mic |
 | `chat_off` | `off` | the chat button: no "what's chat saying" recaps, no answers to viewers' `@garbis` messages; sent on welcome and on every change |
+| `set_switch` | `name: "constant_watch" \| "chatty", on` | a mode button (corner, tray, settings); the server answers every app with `switches` |
 | `screen_unavailable` | `request_id, reason` | screen vision is off, or the capture failed (e.g. no macOS permission) |
 
 ### 5.3 Server → app
@@ -242,6 +243,7 @@ Audio upstream is about 32 KB/s per source.
 | `chat_off` | `off` | "garbis, turn off / on chat commands" flipped the chat switch: the app saves it and updates the button |
 | `timing` | `turn_id, heard_s, first_text_s, first_audio_s, total_s` | first-audio time comes from `clip_started` |
 | `error` | `code, message` | e.g. `bad_token` (then the server closes), `brain_down` |
+| `switches` | `constant_watch, chatty, chatty_auto` | stackable modes (§8g), also inside `welcome`; `chatty_auto`: Garbis turned chatty on himself |
 | `capture_screen` | `request_id` | send a fresh screenshot now (a screen question came in) |
 
 `protocol` is a version number. The app shows "update the app" if the server's version is newer than it understands.
@@ -254,7 +256,7 @@ Audio upstream is about 32 KB/s per source.
 - **Wake word:** "garbis", with fuzzy fixes for mishearings plus "Garbies" / "Garby's".
 - **Conversation mode / follow-up window (2026-12-08):** after he answers, you can keep talking from the mic with no wake word: 8 s (`FOLLOWUP_SECONDS`), 12 s if his reply ended with a question, 3 s after a fixed line like "Clip made!". Counted from when you *start* your next phrase, and every reply re-opens it, so a back-and-forth can run on. It only opens if Garbis actually said something. In the window, "thanks" / "nothing" / "that's all" (`CONVO_END_PHRASES`, also with "garbis") close it with no reply (action `ended`), and a bare reaction ("haha", "epic", "oh my god", `REACTION_WORDS`) is ignored unless he just asked a question.
 - **Reply length cap:** spoken replies are cut off in code after 2 sentences (`REPLY_MAX_SENTENCES`), 3 for searches / chat recaps, 10 when you ask for a story, explanation, steps... (`LONG_ASKS`, and follow-ups to a story stay long; those get `LONG_REMINDER` instead of `BRIEF_REMINDER`). A repeated sentence ends the reply (stuck loops), and tacked-on filler ("Thanks. Got it.", `FILLER_PIECES`) is dropped. The per-turn reminder is ~10 tokens (each uncached token costs ~6.5 ms on the GTX 1650; the old ~60-token reminders were 0.35 s of every first word). Every request sends `num_gpu: 99` (`OLLAMA_NUM_GPU`): Ollama 0.40 otherwise put 14% of qwen3:4b-instruct on the CPU with 1.4 GB of VRAM free. `bench/model_bench.py` compares talking models on first-word time, length, padding, refusals and stories. The Ollama stream is closed at the cap, so generation stops too.
-- **In a conversation** (follow-up window open), "garbis" anywhere counts as talking to him, so does "garbis, ...?" any time, and the LLM look/search checks are skipped (~1 s each, and they misrouted). Locked in keeps "sir" in at most one reply in `SIR_EVERY_TURNS`.
+- **In a conversation** (follow-up window open), "garbis" anywhere counts as talking to him, so does "garbis, ...?" any time, and the "let him decide" check is skipped (it turned "why is that a problem?" into looks). Locked in keeps "sir" in at most one reply in `SIR_EVERY_TURNS`.
 - **Addressed vs. mentioned (v3, 2026-11-20):** "garbis" in the first 3 or last 2 words (or in a short phrase) means you're talking *to* him, so he answers. "garbis" mid-sentence means he was mentioned in passing: a quick YES/NO check with the same prompt prefix (so the cache holds, about 0.2 s) decides whether to chime in (funny, or a question he can answer). On NO he stays silent: no thinking face, no memory, no follow-up window. The `heard` action is `mentioned`. Low mode uses a rubric prompt; high mode a stricter one (qwen was too eager with the rubric).
 - **Stop phrases** cut Garbis off. **Anything else said while he talks is ignored.**
 - **Merging:** "garbis" … "what's 5+5" becomes one question if he hasn't started speaking yet.
@@ -346,10 +348,39 @@ Every chat message (the word filter's hidden ones too) goes to `Moderator.on_cha
 ## 8c. Internet search (added 2026-11-26)
 
 - **SearXNG** runs in Docker on mc-server (`server/searxng/`: compose file, settings, and a gitignored `.env` with its secret key), on `127.0.0.1:8888` only, with JSON output on. The server asks `GET /search?q=…&format=json` through `search.Searcher` (httpx, 3 s timeout).
-- **When he searches (mic):** `SEARCH_PHRASES` ("look up", "search", "google", "weather", "score", "news", "price of", "who won", "release date", "come out", …) search right away in both modes, checked before the screen phrases. In locked in, a question with a `SEARCH_HINTS` word ("still", "new", "today", "who is", "how old", …) gets a one-word SEARCH / CHAT check (`SEARCH_ROUTE_PROMPT`, same prefix as a real turn) through the routing path. Regular mode has no check, because llama3.2 was unreliable at routing.
+- **When he searches (mic):** `SEARCH_PHRASES` ("look up", "search", "google", "weather", "score", "news", "price of", "who won", "release date", "come out", …) search right away in both modes, checked before the screen phrases. In locked in, anything else can still become a search through the "let him decide" check (§8f). Regular mode has no check.
 - **Guests** (desktop audio) never search on their own. A guest question with a search phrase makes him ask "should I look that up?". A short yes/no from the mic in the next 15 s counts without "garbis". Yes: he searches and answers it as the guest's question. No: "Okay, skipping that one.", and he doesn't answer from memory either.
 - **The turn:** a filler line (`SEARCH_LINES`) plays while it searches. `search_query()` strips the wake word and lead-ins ("can you look up …") and turns "this year" into the year. The top 3 results (answers and infoboxes first, 160 characters each, word-filtered, no links) and today's date go in as that turn's context (`SEARCH_CONTEXT`), so memory and the prompt cache are untouched. He's told to answer only from them and to say when they don't have it, which overrides regular mode's "make up a number". If the search fails or finds nothing, he says so without calling the model.
-- **Measured (qwen3:4b, GTX 1650, 2026-11-26):** the search takes ~0.75 s. Reading the results costs ~1.5 s more prompt time (~6.5 ms per token on this GPU, which is why the context is kept short), so the first answer sentence comes ~3 s after you stop talking, with the filler line playing meanwhile. The SEARCH / CHAT check: 27/28 on `bench/search_bench.py` with none searched wrongly, ~0.8 s. YES/NO wordings leaned hard to NO (10–13/20). Regular mode's answers from results are untested.
+- **Measured (qwen3:4b, GTX 1650, 2026-11-26):** the search takes ~0.75 s. Reading the results costs ~1.5 s more prompt time (~6.5 ms per token on this GPU, which is why the context is kept short), so the first answer sentence comes ~3 s after you stop talking, with the filler line playing meanwhile. The SEARCH / CHAT check of the time: 27/28 with none searched wrongly, ~0.8 s (replaced by §8f on 2026-12-10). YES/NO wordings leaned hard to NO (10–13/20). Regular mode's answers from results are untested.
+
+## 8d. Who's talking (added 2026-12-10)
+
+- **`voices.py`:** TitaNet-small (NeMo, ONNX) through `sherpa-onnx` on the CPU, ~20 ms a phrase, run alongside whisper so it adds no wait. `tools/get_voice_model.sh` puts the 40 MB model in `data/models/`; voiceprints are in `data/voices.json`. With no model, or before my voice is learned, everything works as before.
+- **Learning:** "garbis, learn my voice" / "garbis, learn Christy's voice" / "this is Sam, remember his voice": Garbis asks for ~20 s of talking (`VOICE_LEARN_S`); while learning, every mic phrase goes to it and nothing else (his own voice is skipped). "stop" cancels; it gives up after 90 s. Learning again on another device **adds** a voiceprint (each mic sounds different); a phrase is scored against all of them. "forget Sam's voice" removes one. "garbis, whose voice is this?" says who it thinks and the score (to tune the thresholds on real audio).
+- **Scores** (cosine): `VOICE_MATCH` 0.40 = that person; under `VOICE_NOT_OWNER` 0.25 on a phrase of at least `VOICE_MIN_S` 1 s = sure it isn't me. Shorter or in between = unsure, which counts as me, so "garbis stop" always works. LibriSpeech dev-clean (20 speakers, 20 s enrolment): 0.9% equal error at 1 s phrases, 0% at 2 s; through the real class, me never refused, friend and stranger refused 8/8 at 1.5 s. Clean audiobook speech: room mics, phones and Discord will score lower.
+- **Commands only in my voice** (`OWNER_ONLY_COMMANDS`): once my voice is learned, everything `commands.match()` finds (modes, clips, title, bans, chat posts, voice learning...) is refused for a voice that's surely not mine or that matches someone else, and for desktop audio. Said to him while he's free: "Only my owner can do that." Yes/no answers (bans, guest searches) only count from me. Anyone can still stop him and ask questions.
+- **People in the room:** someone else on my mic is sent to the brain as `[in the room: Christy] …` (or `[in the room] …` when unknown), and the system prompt says that's not me. Memory keeps the tag; the daily log and the app's transcript show the name.
+
+## 8e. Overheard (added 2026-12-10)
+
+- **`overheard.py`:** every phrase whisper writes down that isn't for Garbis (`ignored`), from the mic and desktop audio, stays in RAM for `OVERHEARD_KEEP_S` (90 s, 30 lines), labelled "You (owner)", "Christy (in the room)", "Someone else in the room", "On the call / desktop audio", or "Near the mic" without voices. Never on disk; cleared when the active device changes.
+- **Asks:** `HEARD_PHRASES` ("are you hearing this", "did you hear that", "is she right", "is he lying", "back me up", "fact check", …; not "can you hear me") go first, before search and screen. The lines go in as that turn's context (`OVERHEARD_PROMPT`: react like a friend who heard it too). With a search word too ("look up if she's right", `HEARD_SEARCH_WORDS`), the brain writes a 3–8 word query from the lines (`HEARD_QUERY_PROMPT`, ~0.5 s), then answers from the results and the lines (`HEARD_SEARCH_CONTEXT`). Nothing overheard lately: "I didn't catch anything just now."
+- **Logs:** asks are tagged `[heard]`, `[heard + search]`, `[heard (decided)]` (the check picked it, so the wording belongs in `HEARD_PHRASES`) and `[heard (nothing)]`.
+- **Measured (qwen3:4b-instruct, RTX 3060):** an answer from overheard lines starts ~0.5 s after the ask; it corrected "the Great Wall is visible from space" and named the friend it was answering.
+
+## 8f. Let him decide (added 2026-12-10)
+
+- Everything said to him from the mic that no keyword caught, and that's more than a greeting, gets one check (`DECIDE_ROUTE_PROMPT`, same prefix as a real turn): ANSWER, SEARCH, LOOK or HEARD. It replaces the LOOK / ANSWER check (`ROUTE_HINTS`) and the SEARCH / CHAT check (`SEARCH_HINTS`), which only ran on hint words because each cost ~1 s on the GTX 1650; on the RTX 3060 it's ~0.16 s. Skipped mid-conversation, like before. Locked in only (`"route"` per mode); regular mode (llama3.1:8b) is untested.
+- HEARD is always offered and counts as ANSWER when nothing was overheard: without it the model sent "garbis clipped that" to LOOK.
+- **`bench/route_bench.py`** (42 phrases, mostly from the logs; keywords first like the real path): 40/42 with something overheard, 30/32 without, 1 wrong non-ANSWER each ("i'm watching you, garbis" → LOOK). An example list per option scored 34/42 with 6 wrong.
+
+## 8g. Stackable modes (added 2026-12-10)
+
+- The brain is one mode at a time (regular / locked in: different models). On top of it, **switches** that stack with anything: `constant_watch` and `chatty` (`config.SWITCHES`). What they do comes in later phases of the big update (local `BIG_UPDATE_PLAN.md`); for now they're state you can flip and see.
+- **Garbis's own state**, not per device: `Garbis.switches`, saved in `state.json` (`switches`), sent in `welcome` and as `switches` to every app on each change. Buttons: corner controls (monitor = constant watch, two bubbles = chatty, with a yellow dot when Garbis turned it on himself), tray checkboxes, a Modes section in settings (instant, not Apply).
+- **By voice:** "garbis, constant watch on/off", "garbis, chatty mode (on/off)" (`SWITCH_PHRASES`; mic, "garbis", my voice), with a short spoken line. Buttons are silent.
+- **Auto (chatty):** `set_switch(..., by="auto")` turns it on/off without a word; after I flip it myself he leaves it alone for `CHATTY_MANUAL_HOLD_S` (10 min).
+- Constant watch turns screen vision on in the desktop app if it was off.
 
 ## 9. Text for speech
 
@@ -397,3 +428,6 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-11-23 | Auto ban only for sure cases; AI suspicions are always asked | A 4B model misreads jokes; a wrong permanent ban costs a real viewer |
 | 2026-11-23 | Game names go through the AI before the Twitch search | Twitch's search for whisper's "eldon ring" doesn't even list Elden Ring; the AI's fix got 14/14 (~0.5 s) |
 | 2026-11-23 | AI checks one message at a time (YES/NO + reason) | The whole-list prompt flagged "pog" and missed a threat; per message was 34/34 |
+| 2026-12-10 | Voices with TitaNet-small on the CPU; unsure counts as me | No PyTorch, ~20 ms, best of three on short phrases; a refused "garbis stop" is worse than a friend's clip |
+| 2026-12-10 | Overheard lines in RAM only, 90 s | "Are you hearing this" needs the last minute, not a recording of the room |
+| 2026-12-10 | One decide check on every question (locked in) | ~0.16 s on the RTX 3060, and one 4-way check misroutes less than two 2-way ones |

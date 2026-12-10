@@ -42,9 +42,11 @@ class Transcript:
     def started(self, version: str, mode: str):
         self.write(f"===== Garbis {version} started ({mode} mode) =====")
 
-    def heard(self, source: str, text: str, action: str):
+    def heard(self, source: str, text: str, action: str, speaker: str = ""):
+        """`speaker`: someone other than me on my mic (voices.py), e.g. "Christy" or "someone else"."""
         tag = "" if action in PLAIN_ACTIONS else f"  [{action}]"
-        self.write(f"{SPEAKERS.get(source, source)}: {_one_line(text)}{tag}")
+        who = (speaker[0].upper() + speaker[1:]) if speaker else SPEAKERS.get(source, source)
+        self.write(f"{who}: {_one_line(text)}{tag}")
 
     def said(self, text: str, tag: str = ""):
         self.write(f"Garbis: {_one_line(text)}{f'  [{tag}]' if tag else ''}")

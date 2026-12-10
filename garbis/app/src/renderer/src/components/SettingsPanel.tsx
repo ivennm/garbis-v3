@@ -118,6 +118,8 @@ export default function SettingsPanel() {
   const screenError = useGarbis((s) => s.screenError)
   const conn = useGarbis((s) => s.conn)
   const connDetail = useGarbis((s) => s.connDetail)
+  const switches = useGarbis((s) => s.switches)
+  const canToggle = useGarbis((s) => s.conn === 'online' && s.active)
   const devices = useDevices()
   const [draft, setDraft] = useState<Settings | null>(saved)
 
@@ -178,6 +180,38 @@ export default function SettingsPanel() {
         <p className={`hint conn-${conn}`}>
           {conn === 'online' ? 'Connected' : conn === 'refused' ? (connDetail ?? 'Refused') : 'Not connected'}
         </p>
+      </section>
+
+      <section>
+        <h2>Modes</h2>
+        <p className="hint">
+          They stack: any of them can be on with Regular or Locked in. They're Garbis's own, so every device shows
+          the same, and they change right away.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={switches.constant_watch}
+            disabled={!canToggle}
+            onChange={() => controller.toggleSwitch('constant_watch')}
+          />
+          Constant watch <span className="hint">(he keeps watching your game and calls things out; needs screen vision)</span>
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={switches.chatty}
+            disabled={!canToggle}
+            onChange={() => controller.toggleSwitch('chatty')}
+          />
+          Chatty mode{' '}
+          <span className="hint">
+            {switches.chatty && switches.chatty_auto
+              ? '(Garbis turned this on himself; he turns it off when things calm down)'
+              : '(talks more; he also turns it on himself when you need help)'}
+          </span>
+        </label>
+        {!canToggle && <p className="hint">Connect (and use Garbis on this device) to change them.</p>}
       </section>
 
       <section>

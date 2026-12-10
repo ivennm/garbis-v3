@@ -44,6 +44,9 @@ export interface TrayState {
   screenVision: boolean
   chatEnabled: boolean
   transcriptOpen: boolean
+  constantWatch: boolean // stackable modes (Garbis's own state, from the server)
+  chatty: boolean
+  chattyAuto: boolean
 }
 
 /** Tray menu clicks that the renderer carries out (it owns the socket, mic and settings). */
@@ -55,6 +58,8 @@ export type TrayAction =
   | 'toggle-screen'
   | 'toggle-chat'
   | 'toggle-transcript'
+  | 'toggle-watch'
+  | 'toggle-chatty'
 
 /** Where the app's own update stands (main/updater.ts), shown in settings and the tray. */
 export type UpdateStatus =

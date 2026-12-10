@@ -393,8 +393,10 @@ def _sources(my_name: str) -> str:
     return ("Messages that start with [guest] come through desktop audio: the person speaking is NOT me, it's "
             "someone else, like a person in a video, stream, call, or game. You are still Garbis; the speaker is "
             "the guest. Answer the guest directly and be politely playful with them. Never call a guest "
-            f"{my_name}; that name is only for me. All other messages are ME talking to you "
-            "directly through my microphone. ")
+            f"{my_name}; that name is only for me. Messages that start with [in the room] or [in the room: NAME] "
+            "are someone else in my room talking into my microphone (you can tell by their voice), NOT me: talk to "
+            "them by name if you know it, and never call them " + my_name + ". All other messages are ME talking to "
+            "you directly through my microphone. ")
 
 
 _SOURCES = _sources("Supreme Master Leader Sama")
@@ -604,30 +606,14 @@ TWITCH_BROADCASTER_SCOPES = (
 # =========================
 # The exact phrases (clip that, what am I looking at, what's chat saying, lock in) stay the instant path; chat and
 # clip asks are wide phrase matches (CHAT_WORDS + CHAT_ASKS, CLIP_PHRASES), because the small models mixed those
-# up in testing. What's left is "does this need my screen?": anything said to Garbis with one of ROUTE_HINTS
-# gets a quick one-word LOOK / ANSWER check (~1 s), so plain questions ("what's the capital of France") skip it.
+# up in testing. What's left goes to the "let him decide" check (DECIDE_ROUTE_PROMPT, end of this file; until
+# 2026-12-10 a LOOK / ANSWER check only for phrases with a hint word, ~1 s on the GTX 1650).
 # Mode switches (and anything that changes the stream) stay exact-phrase only.
-ROUTE_ENABLED = True             # per mode too: MODES[...]["route"]
-ROUTE_HINTS = (                   # "this" / "these" are handled by points_at_something() (no check needed)
-    "that", "those", "here", "look", "looking", "see", "seeing", "watching", "playing",
-    "showing", "wearing", "outfit", "picture", "image", "photo", "video", "window", "browser", "tab", "game",
-    "boss", "level", "map", "focus", "happening", "going on",
-)
-# Wording picked 2026-11-22 from three tried on 18 phrases: the fewest wrong looks (a wrong look costs a 5-7 s
-# wait), qwen3:4b 13/18 with none wrong, llama3.2 11/18. The examples matter: without them both said NO to most.
-ROUTE_PROMPT = (
-    "\n\n[Does answering this need a look at my screen? Examples: \"what's he wearing\" YES, \"rate this "
-    "setup\" YES, \"how do I beat this boss\" YES, \"which tab should I close\" YES, \"what's the capital of "
-    "France\" NO, \"tell me about that movie\" NO, \"that was funny\" NO, \"is that true\" NO, \"why is that a "
-    "problem\" NO, \"watch out\" NO. "
-    "Answer with one word: YES or NO.]"
-)
-
 # =========================
 # INTERNET SEARCH (v3, 2026-11-26): "garbis, who won the game last night?"
 # =========================
 # SearXNG runs in Docker on mc-server (server/searxng/, 127.0.0.1 only). Clear phrases search right away in
-# both modes; in locked in, a question with a SEARCH_HINTS word gets a quick YES/NO check first. The top few
+# both modes; in locked in, the "let him decide" check (DECIDE_ROUTE_PROMPT) can pick SEARCH too. The top few
 # results go in as that turn's context only (not memory), so the prompt cache still holds.
 # Guests (desktop audio) never search on their own: Garbis asks me first, and a yes/no from the mic decides.
 SEARCH_ENABLED = os.getenv("GARBIS_SEARCH", "1") != "0"
@@ -639,21 +625,6 @@ SEARCH_PHRASES = (                 # on word boundaries; a match searches right 
     "look up", "look it up", "look that up", "search", "google", "on the internet", "online",
     "weather", "forecast", "score", "news", "headlines", "price of", "how much is", "how much does",
     "stock price", "who won", "did they win", "latest", "release date", "come out", "comes out", "came out",
-)
-SEARCH_HINTS = (                   # locked in only: a word here (and no SEARCH_PHRASES) -> the YES/NO check
-    "today", "tonight", "yesterday", "tomorrow", "this week", "last week", "this year", "last night",
-    "current", "currently", "right now", "recent", "recently", "new", "newest", "still", "anymore",
-    "update", "patch", "season", "won", "win", "lose", "lost", "election", "president", "ceo",
-    "released", "release", "when is", "when does", "when did", "how old", "who is", "who's", "what happened",
-)
-# Picked 2026-11-26 from six wordings on bench/search_bench.py (qwen3:4b-instruct, live memory): YES/NO wordings
-# leaned hard to NO (10-13/20), flipping it ("can you answer offline?") over-searched (5 wrong); this one
-# 19/20 with none wrong, ~0.8 s. brain.should_search() takes SEARCH (or YES) as a search.
-SEARCH_ROUTE_PROMPT = (
-    "\n\n[Classify my message. SEARCH = it asks about real-world facts that change over time (sports results, "
-    "news, who is in charge of something, newest products, game updates and release dates, ages of famous people). "
-    "CHAT = anything else (small talk, feelings, opinions, jokes, creative writing, things about you or me). "
-    "Answer with one word: SEARCH or CHAT.]"
 )
 # Wraps the question for that one turn. {date}, {results}, then the question goes at {question}.
 # Kept short on purpose: on the GTX 1650 each extra prompt token costs ~7.5 ms (4 results + long rules = 3 s).
@@ -688,3 +659,130 @@ SEARCH_QUERY_FILLER = (            # stripped off the front of the question befo
     "go", "quickly", "quick", "and", "look", "up", "it", "search", "for", "google", "the", "internet",
     "online", "on", "check", "find", "out", "tell", "me",
 )
+
+# =========================
+# LET HIM DECIDE (2026-12-10): one check for whatever the keyword lists missed
+# =========================
+# On the RTX 3060 PC a few-token check with the cached prefix takes ~0.12-0.16 s (it was ~1 s on the GTX 1650),
+# so every question said to him from the mic that no keyword caught gets it: ANSWER, SEARCH, LOOK or HEARD (the
+# last only when something was overheard lately). It replaces the separate look and search checks and their hint
+# lists. Still skipped mid-conversation (follow-ups), where it misrouted. Per mode: MODES[...]["route"].
+# Picked on bench/route_bench.py (qwen3:4b-instruct, live memory, 42 phrases from the logs + "did you hear that"
+# asks), with the keyword lists first like the real path. Regular mode (llama3.1:8b) is untested: "route" off.
+ROUTE_ENABLED = True
+# HEARD is always offered, and counts as ANSWER when nothing was overheard: without it the model sent "garbis
+# clipped that" and "what do you have to do?" to LOOK (route_bench: 30/32 with 1 wrong look, vs 28/32 with 3).
+# With something overheard: 40/42, 1 wrong ("i'm watching you, garbis" -> LOOK). ~0.16 s.
+DECIDE_ROUTE_PROMPT = (
+    "\n\n[Before answering, pick what you need. LOOK: it's about something on my screen right now (\"what's he "
+    "wearing\", \"how do I beat this boss\", \"what does that error say\", \"how would you do on this test\"). "
+    "SEARCH: it needs current facts from the internet (\"who won last night\", \"did the Lakers win\", prices, "
+    "news, release dates, how old a celebrity is, \"is that skin real\"). HEARD: it's about what someone else "
+    "just said out loud near me or on my call (\"are you hearing this\", \"is she right\", \"is he lying\", "
+    "\"back me up\", \"who's right\", \"can you believe this guy\"). ANSWER: anything else (chatting, jokes, "
+    "stories, opinions, general knowledge, comments about you or me). Reply with one word: ANSWER, SEARCH, "
+    "LOOK or HEARD.]"
+)
+
+# =========================
+# OVERHEARD (2026-12-10): "garbis, are you hearing this?" / "is she right?" / "look up if he's right"
+# =========================
+# Everything whisper writes down that isn't for him (mic: me or someone in the room; desktop: a call, a stream)
+# stays in RAM for OVERHEARD_KEEP_S (never on disk; ignored phrases aren't in the logs either). An ask about it
+# gets those lines as that turn's context. Asks are logged as [heard] / [heard + search] so the logs show which
+# wordings people really use (add them here).
+OVERHEARD_KEEP_S = 90
+OVERHEARD_MAX_LINES = 30
+HEARD_PHRASES = (                  # on word boundaries (overheard.wants_heard)
+    "hearing this", "hearing that", "hear this", "hear that", "heard this", "heard that", "you hear",
+    "you heard", "catch that", "caught that", "listening to this", "listen to this", "listen to her",
+    "listen to him", "listen to them", "what did she", "what did he", "what did they", "what she said",
+    "what he said", "what they said", "what she just", "what he just", "what they just", "she just said",
+    "he just said", "they just said", "is she right", "is he right", "are they right", "she's right",
+    "he's right", "if she's right", "if he's right", "if she is right", "if he is right", "if they're right",
+    "if they are right", "is she wrong", "is he wrong", "she's wrong", "he's wrong", "is she lying",
+    "is he lying", "are they lying", "she's lying", "he's lying", "they're lying", "who's right", "who is right",
+    "back me up", "agree with her", "agree with him", "agree with them", "believe this guy", "believe her",
+    "believe him", "fact check", "fact-check", "factcheck",
+)
+HEARD_NOT_PHRASES = ("hear me", "hearing me", "heard me", "listen to me", "listening to me")   # about my mic
+# With a search word too ("look up if she's right", "fact check that"): the brain writes a query from what was
+# heard, then answers from the results and the overheard lines together.
+HEARD_SEARCH_WORDS = ("look up", "look it up", "look that up", "search", "google", "fact check", "fact-check",
+                      "factcheck", "check if", "check whether", "verify")
+OVERHEARD_PROMPT = (
+    "[Here's what was said around me in the last minute or so, oldest first. These are other people talking near "
+    "me or on my call (and me), NOT talking to you; whisper wrote it down, so words may be misheard:]\n"
+    "{heard}\n[End of what was overheard.]\n\n{question}\n\n"
+    "[You heard it too. React like a friend sitting next to me: give your own take on what was said (is it "
+    "right, wrong, funny, wild?) in one or two short spoken sentences, and say who you mean (her, him, the person "
+    "on the call). Don't just repeat it back, and don't ask me what I think.]"
+)
+HEARD_SEARCH_CONTEXT = (
+    "[Today is {date}. Here's what was said around me just now, oldest first (other people, not to you; words "
+    "may be misheard):]\n{heard}\n[I searched the internet for: {query}. Results:\n{results}]\n{question}\n"
+    "[Answer from those results only, in one or two short spoken sentences: say whether what was said is right. "
+    "Don't mention the search. If the results don't settle it, say so. Don't guess and don't make numbers up.]"
+)
+HEARD_QUERY_PROMPT = (
+    "[Here's what was said around me just now, oldest first:]\n{heard}\n[My question: {question}]\n"
+    "[Write the web search query that would check this, 3 to 8 words, nothing else. No quotes.]"
+)
+HEARD_NOTHING_LINES = {
+    "low": "I didn't catch anything just now, beep. Say it again and I'll listen.",
+    "high": "I didn't catch anything just now. Ask me again once they've said it.",
+}
+
+# =========================
+# VOICES (2026-12-10): who's talking (voices.py)
+# =========================
+# TitaNet-small through sherpa-onnx on the CPU, ~22 ms a phrase. On LibriSpeech dev-clean (20 speakers, enrolled
+# from ~20 s each): 0.9% equal error at 1 s phrases, 0% at 2 s; same speaker ~0.57 at 1 s / 0.76 at 2 s, others
+# ~0.05. Clean read speech: room mics, phones and Discord will score lower, so "garbis, whose voice is this?"
+# says the score to tune these on real audio. tools/get_voice_model.sh downloads the model into data/models/.
+VOICE_MODEL = DATA_DIR / "models" / "nemo_en_titanet_small.onnx"
+VOICES_FILE = "voices.json"        # in DATA_DIR: name -> voiceprints (one per device it was learned on)
+VOICE_MATCH = 0.40                 # at least this -> that person
+VOICE_NOT_OWNER = 0.25             # under this (and long enough) -> sure it isn't me
+VOICE_MIN_S = 1.0                  # shorter phrases are never "sure it isn't me": "garbis stop" must still work
+VOICE_LEARN_S = 20.0               # seconds of speech to learn a voice from
+VOICE_LEARN_TIMEOUT_S = 90.0       # gives up if that much speech doesn't come in time
+OWNER = "you"                      # the owner's entry in voices.json
+# Commands (everything commands.match() finds) only from me once my voice is learned. Someone else's voice on the
+# mic, or anyone on desktop audio, gets refused. Unsure (short phrase, odd mic) counts as me.
+OWNER_ONLY_COMMANDS = True
+NOT_OWNER_LINES = {
+    "low": "Nice try, but only my owner can do that, beep.",
+    "high": "Only my owner can do that.",
+}
+VOICE_LEARN_LINES = {
+    "low": "Okay! Talk to me normally for about twenty seconds. Read something out loud, anything works.",
+    "high": "Go ahead and talk normally for about twenty seconds. Reading something out loud works well.",
+}
+VOICE_LEARN_OTHER_LINES = {
+    "low": "Okay, {name}, talk to me for about twenty seconds. Anything works, beep.",
+    "high": "Go ahead, {name}. About twenty seconds of talking, anything works.",
+}
+VOICE_LEARNED_LINE = "Got it, I'll know {who} now."
+VOICE_LEARN_FAILED_LINE = "I didn't hear enough to learn that voice. Try again when you're ready."
+VOICE_FORGOT_LINE = "Okay, I forgot {who}."
+VOICE_UNKNOWN_NAME_LINE = "I don't know a voice called {name}."
+VOICE_OFF_LINE = "My voice recognition isn't set up on the server yet."
+
+# =========================
+# SWITCHES (2026-12-10, BIG_UPDATE_PLAN.md §1): stackable modes, on top of the brain (regular / locked in)
+# =========================
+# Garbis's own state (not per device): every app shows the same buttons, saved in state.json. What each one does
+# comes in later phases (constant watch: §2, chatty: §3); for now they're switches you can flip and see.
+SWITCHES = ("constant_watch", "chatty")
+SWITCH_PHRASES = {                 # "garbis, constant watch on" / "turn off chatty mode" (mic, my voice, "garbis")
+    "constant_watch": ("constant watch", "constant watching", "constant what", "constantly watch", "watch mode"),
+    "chatty": ("chatty mode", "chatty", "chatter mode", "chatterbox mode", "chattie mode"),
+}
+SWITCH_LINES = {
+    ("constant_watch", True): {"low": "Constant watch on, beep. I'm watching.", "high": "Constant watch on."},
+    ("constant_watch", False): {"low": "Constant watch off.", "high": "Constant watch off."},
+    ("chatty", True): {"low": "Chatty mode on! Beep boop.", "high": "Chatty mode on."},
+    ("chatty", False): {"low": "Chatty mode off. I'll keep it down.", "high": "Chatty mode off."},
+}
+CHATTY_MANUAL_HOLD_S = 600         # after I flip chatty myself, he won't switch it on his own for this long (§3)

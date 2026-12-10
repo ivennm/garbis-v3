@@ -14,13 +14,31 @@ const CLIP_HEADER = 7
 export type FaceState = 'idle' | 'listen' | 'think' | 'speak'
 export type Mode = 'low' | 'high'
 export type ModeStatus = 'loading' | 'ready'
-export type HeardAction = 'reply' | 'followup' | 'ignored' | 'stop' | 'merged' | 'command' | 'mentioned' | 'look'
+// the server adds more over time (search, heard, refused, ...): unknown ones show as they come
+export type HeardAction = 'reply' | 'followup' | 'ignored' | 'stop' | 'merged' | 'command' | 'mentioned' | 'look' | (string & {})
+
+/** Stackable modes (BIG_UPDATE_PLAN.md §1): Garbis's own state, the same on every app. */
+export interface Switches {
+  constant_watch: boolean
+  chatty: boolean
+  chatty_auto: boolean // chatty was turned on by Garbis himself
+}
+export type SwitchName = 'constant_watch' | 'chatty'
 
 export type ServerMessage =
-  | { type: 'welcome'; server_version: string; protocol: number; mode: Mode; mode_status: ModeStatus; model: string }
+  | {
+      type: 'welcome'
+      server_version: string
+      protocol: number
+      mode: Mode
+      mode_status: ModeStatus
+      model: string
+      switches?: Switches // servers before 2026-12-10 don't send it
+    }
+  | ({ type: 'switches' } & Switches)
   | { type: 'session'; active: boolean; active_device: string | null }
   | { type: 'state'; state: FaceState; source: string | null }
-  | { type: 'heard'; source: string; text: string; action: HeardAction }
+  | { type: 'heard'; source: string; text: string; action: HeardAction; speaker?: string } // speaker: not me, on my mic
   | { type: 'say'; turn_id: number; seq: number; text: string }
   | { type: 'turn_end'; turn_id: number }
   | { type: 'stop_audio'; turn_id: number }
@@ -54,6 +72,7 @@ export type ClientMessage =
   | { type: 'clip_ended'; turn_id: number; seq: number; interrupted: boolean }
   | { type: 'mic_muted'; muted: boolean }
   | { type: 'chat_off'; off: boolean }
+  | { type: 'set_switch'; name: SwitchName; on: boolean }
   | { type: 'screen_unavailable'; request_id: number; reason: string }
 
 /** Error codes after which the server closes the socket and retrying won't help. */

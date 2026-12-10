@@ -80,7 +80,7 @@ class FakeBrain:
         self.contexts: list[str] = []                 # context passed to each stream_sentences call
         self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
-        self.route_answer = "ANSWER"                  # what route() says
+        self.route_answer = "ANSWER"                  # what decide() says (ANSWER / LOOK / SEARCH / HEARD)
         self.spec = {"route": True}                   # smart routing on (like locked in mode)
         self.route_fail = False
         self.routed: list[str] = []
@@ -89,10 +89,14 @@ class FakeBrain:
         self.game_names: dict[str, str] = {}          # what game_name() corrects ("eldon ring" -> "Elden Ring")
         self.mod_yes: dict[str, str] = {}             # moderation YES/NO: message text -> reason it says YES with
         self.moderated: list[str] = []
-        self.search_answer = False                    # what should_search() says
-        self.search_asked: list[str] = []
+        self.search_answer = False                    # True: decide() says SEARCH
+        self.heard_flags: list[bool] = []             # heard= passed to each decide() call
+        self.heard_queries: list[tuple[str, str]] = []
+        self.heard_query_answer = "is the moon made of cheese"
+        self.sources: list[str] = []                  # source passed to each stream_sentences call
 
     async def stream_sentences(self, text, source, image=None, context="", long=False):
+        self.sources.append(source)
         self.longs.append(long)
         self.images.append(image)
         self.texts.append(text)
@@ -119,17 +123,20 @@ class FakeBrain:
     async def game_name(self, heard):
         return self.game_names.get(heard, heard)
 
-    async def route(self, text, source):
+    async def decide(self, text, source, heard=False):
         self.routed.append(text)
+        self.heard_flags.append(heard)
         await asyncio.sleep(0)
         if self.route_fail:
             raise ConnectionError("ollama down")
-        return self.route_answer
+        if self.search_answer:
+            return "SEARCH"
+        return self.route_answer if (self.route_answer != "HEARD" or heard) else "ANSWER"
 
-    async def should_search(self, text, source):
-        self.search_asked.append(text)
+    async def heard_query(self, heard, question):
+        self.heard_queries.append((heard, question))
         await asyncio.sleep(0)
-        return self.search_answer
+        return self.heard_query_answer
 
     async def should_chime_in(self, text, source):
         self.chime_asked.append(text)
@@ -188,13 +195,69 @@ class FakeSearcher:
         return self.results
 
 
-def make_garbis(brain=None, app=None, transcript=None, searcher=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
+class FakeVoices:
+    """voices.Voices without the model: the 'audio' is the transcript, `who` maps a phrase to a voices.Who."""
+
+    def __init__(self, owner_known=True):
+        from garbis_server import config
+        self.people = {config.OWNER: {"name": config.OWNER, "prints": [[1.0]]}} if owner_known else {}
+        self.who: dict[str, object] = {}              # phrase -> Who (missing: me)
+        self.learning = None
+        self.learned: list[str] = []                  # phrases given to learn_from
+        self.learn_after = 2                          # phrases needed to learn a voice
+        self.forgotten: list[str] = []
+        self.ready = True
+
+    @property
+    def knows_owner(self):
+        from garbis_server import config
+        return config.OWNER in self.people
+
+    def names(self):
+        return [v["name"] for v in self.people.values()]
+
+    def display(self, who):
+        from garbis_server import config
+        if who.name == config.OWNER or not who.name:
+            return ""
+        return self.people.get(who.name, {}).get("name", who.name)
+
+    async def identify(self, audio):
+        from garbis_server import config
+        from garbis_server.voices import Who
+        await asyncio.sleep(0)
+        return self.who.get(audio, Who(config.OWNER, 0.8, 0.8, 2.0))
+
+    def start_learning(self, display=""):
+        from garbis_server import config
+        from garbis_server.voices import Learning
+        self.learning = Learning(config.OWNER if not display else display.lower(), display or config.OWNER)
+        return self.learning
+
+    async def learn_from(self, audio):
+        self.learned.append(audio)
+        await asyncio.sleep(0)
+        if len(self.learned) < self.learn_after:
+            return False
+        lr, self.learning = self.learning, None
+        self.people[lr.name] = {"name": lr.display, "prints": [[1.0]]}
+        return True
+
+    def forget(self, display):
+        from garbis_server import config
+        self.forgotten.append(display)
+        return self.people.pop(config.OWNER if not display else display.lower(), None) is not None
+
+
+def make_garbis(brain=None, app=None, transcript=None, searcher=None, voices=None, switches=None,
+                on_switches_changed=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
     app = app or FakeApp()
     brain = brain or FakeBrain()
     voice = FakeVoice()
     player = RemotePlayer(app.post)
     app.player = player
     g = Garbis(RemoteUI(app.post), brain, voice, player, FakeSTT(), Commands(), app.post, transcript=transcript,
-               searcher=searcher)
+               searcher=searcher, voices=voices, switches=switches,
+               on_switches_changed=lambda: on_switches_changed() if on_switches_changed else None)
     app.garbis = g
     return g, app, brain, voice

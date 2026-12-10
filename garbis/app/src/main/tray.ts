@@ -31,7 +31,10 @@ const INITIAL: TrayState = {
   desktopAudio: true,
   screenVision: true,
   chatEnabled: true,
-  transcriptOpen: false
+  transcriptOpen: false,
+  constantWatch: false,
+  chatty: false,
+  chattyAuto: false
 }
 
 function icon(): Electron.NativeImage {
@@ -107,6 +110,20 @@ export class GarbisTray {
         checked: s.mode === 'high',
         enabled: canSwitch,
         click: () => h.action('mode:high')
+      },
+      {
+        label: 'Constant watch (comments on my game)',
+        type: 'checkbox',
+        checked: s.constantWatch,
+        enabled: s.online,
+        click: () => h.action('toggle-watch')
+      },
+      {
+        label: s.chattyAuto ? 'Chatty mode (Garbis turned it on)' : 'Chatty mode (talks more)',
+        type: 'checkbox',
+        checked: s.chatty,
+        enabled: s.online,
+        click: () => h.action('toggle-chatty')
       },
       { type: 'separator' },
       { label: 'Mute mic', type: 'checkbox', checked: s.muted, click: () => h.action('toggle-mute') },

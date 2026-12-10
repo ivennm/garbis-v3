@@ -50,6 +50,26 @@ function ChatIcon({ off }: { off: boolean }) {
   )
 }
 
+function WatchIcon() {
+  // a monitor with a pulse line: Garbis watching the game
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M6 10h3l2-3 2 6 2-3h3M9 20h6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function ChattyIcon() {
+  // two speech bubbles: talks more
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path d="M3 5h11v7H7l-4 3z" strokeLinejoin="round" />
+      <path d="M17 9h4v7l-3-2h-6v-1" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 function ListIcon() {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -88,6 +108,9 @@ export default function Controls() {
   const screenLive = useGarbis((s) => s.screenLive)
   const screenError = useGarbis((s) => s.screenError)
   const chatOn = useGarbis((s) => s.settings?.chatEnabled ?? true)
+  const watchOn = useGarbis((s) => s.switches.constant_watch)
+  const chattyOn = useGarbis((s) => s.switches.chatty)
+  const chattyAuto = useGarbis((s) => s.switches.chatty_auto)
 
   const [version, setVersion] = useState('')
   useEffect(() => {
@@ -95,6 +118,7 @@ export default function Controls() {
   }, [])
 
   const canSwitch = conn === 'online' && active && modeStatus === 'ready'
+  const canToggle = conn === 'online' && active
   const other = mode === 'low' ? 'high' : 'low'
 
   return (
@@ -164,6 +188,34 @@ export default function Controls() {
         aria-pressed={!chatOn}
       >
         <ChatIcon off={!chatOn} />
+      </button>
+      <button
+        className={`icon ${watchOn ? 'icon-active' : ''}`}
+        disabled={!canToggle}
+        onClick={() => controller.toggleSwitch('constant_watch')}
+        title={
+          watchOn
+            ? 'Constant watch on: Garbis keeps an eye on your game. Click to stop'
+            : 'Constant watch off: click so Garbis watches your game and calls things out'
+        }
+        aria-pressed={watchOn}
+      >
+        <WatchIcon />
+      </button>
+      <button
+        className={`icon ${chattyOn ? 'icon-active' : ''} ${chattyOn && chattyAuto ? 'icon-auto' : ''}`}
+        disabled={!canToggle}
+        onClick={() => controller.toggleSwitch('chatty')}
+        title={
+          chattyOn
+            ? chattyAuto
+              ? 'Chatty mode on (Garbis turned it on himself): click to turn off'
+              : 'Chatty mode on: Garbis talks more. Click to turn off'
+            : 'Chatty mode off: click so Garbis talks more (he also turns it on himself when you need help)'
+        }
+        aria-pressed={chattyOn}
+      >
+        <ChattyIcon />
       </button>
       <button
         className={`icon ${transcriptOpen ? 'icon-active' : ''}`}

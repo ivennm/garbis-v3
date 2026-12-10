@@ -10,7 +10,7 @@ import type { DesktopCapture } from './audio/desktop'
 import { desktopGated } from './audio/echo'
 import { ClipPlayer, WebAudioOut } from './audio/player'
 import { DESKTOP, MIC, PROTOCOL_VERSION, packAudio, packScreen } from './net/protocol'
-import type { Mode, ServerMessage } from './net/protocol'
+import type { Mode, ServerMessage, SwitchName, Switches } from './net/protocol'
 import { GarbisSocket } from './net/socket'
 import { IS_WEB } from './platform'
 import { addEntry, addSaid, describe, useGarbis } from './state/store'
@@ -114,6 +114,11 @@ class Controller {
     this.socket?.send({ type: 'set_mode', mode })
   }
 
+  /** Stackable modes (constant watch, chatty): the server owns them and tells every app the result. */
+  toggleSwitch(name: SwitchName): void {
+    this.socket?.send({ type: 'set_switch', name, on: !useGarbis.getState().switches[name] })
+  }
+
   takeOver(): void {
     this.socket?.send({ type: 'take_over' })
   }
@@ -150,6 +155,12 @@ class Controller {
       case 'toggle-transcript':
         await this.togglePanel('transcript')
         break
+      case 'toggle-watch':
+        this.toggleSwitch('constant_watch')
+        break
+      case 'toggle-chatty':
+        this.toggleSwitch('chatty')
+        break
     }
   }
 
@@ -164,7 +175,10 @@ class Controller {
       desktopAudio: s.settings?.desktopAudio ?? false,
       screenVision: s.settings?.screenVision ?? false,
       chatEnabled: s.settings?.chatEnabled ?? true,
-      transcriptOpen: s.panel === 'transcript'
+      transcriptOpen: s.panel === 'transcript',
+      constantWatch: s.switches.constant_watch,
+      chatty: s.switches.chatty,
+      chattyAuto: s.switches.chatty_auto
     }
     const key = JSON.stringify(state)
     if (key === this.lastTray) return // the store changes ~12x/s with the level meters
@@ -221,6 +235,7 @@ class Controller {
     switch (m.type) {
       case 'welcome':
         useGarbis.setState({ mode: m.mode, modeStatus: m.mode_status, model: m.model })
+        if (m.switches) this.onSwitches(m.switches)
         this.socket?.send({ type: 'mic_muted', muted: useGarbis.getState().muted })
         this.sendChatOff()
         break
@@ -235,7 +250,7 @@ class Controller {
         useGarbis.setState({ face: m.state, source: m.source })
         break
       case 'heard':
-        addEntry('heard', m.text, { source: m.source, action: m.action })
+        addEntry('heard', m.text, { source: m.source, action: m.action, speaker: m.speaker || undefined })
         break
       case 'say':
         addSaid(m.turn_id, m.text)
@@ -247,6 +262,9 @@ class Controller {
         break
       case 'mode':
         useGarbis.setState({ mode: m.mode, modeStatus: m.status, model: m.model })
+        break
+      case 'switches':
+        this.onSwitches(m)
         break
       case 'chat_off': // switched by voice: save it so the button, tray and next connect agree
         if (this.settings.chatEnabled === m.off) void this.updateSettings({ chatEnabled: !m.off })
@@ -265,6 +283,16 @@ class Controller {
         void this.sendScreen(m.request_id)
         break
     }
+  }
+
+  // ---- switches ----
+
+  private onSwitches(sw: Switches): void {
+    useGarbis.setState({
+      switches: { constant_watch: sw.constant_watch, chatty: sw.chatty, chatty_auto: sw.chatty_auto }
+    })
+    // constant watch needs the screen: turn screen vision on with it (the browser can't capture, so not there)
+    if (sw.constant_watch && !this.settings.screenVision && !IS_WEB) void this.toggleScreen()
   }
 
   // ---- audio ----

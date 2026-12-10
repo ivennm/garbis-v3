@@ -1,7 +1,7 @@
 /** App state (zustand). The controller writes it; components read it. */
 import { create } from 'zustand'
 import type { Settings } from '../../../shared/types'
-import type { FaceState, HeardAction, Mode, ModeStatus } from '../net/protocol'
+import type { FaceState, HeardAction, Mode, ModeStatus, Switches } from '../net/protocol'
 import type { ConnStatus } from '../net/socket'
 
 export type EntryKind = 'heard' | 'said' | 'timing' | 'system' | 'error'
@@ -13,6 +13,7 @@ export interface Entry {
   at: number
   source?: string // heard: mic | desktop
   action?: HeardAction // heard: what Garbis did with it
+  speaker?: string // heard: someone else on my mic ("Christy", "someone else"), by voice
   turnId?: number // said / timing
 }
 
@@ -36,6 +37,7 @@ export interface GarbisState {
   desktopLevel: number
   screenLive: boolean // screenshots are being sent (screen vision on and working)
   screenError: string | null
+  switches: Switches
   settings: Settings | null
   panel: Panel
   transcript: Entry[]
@@ -61,6 +63,7 @@ export const initialState: GarbisState = {
   desktopLevel: 0,
   screenLive: false,
   screenError: null,
+  switches: { constant_watch: false, chatty: false, chatty_auto: false },
   settings: null,
   panel: 'none',
   transcript: []
@@ -76,7 +79,11 @@ function push(entry: Omit<Entry, 'id' | 'at'>): void {
   }))
 }
 
-export function addEntry(kind: EntryKind, text: string, extra: Pick<Entry, 'source' | 'action' | 'turnId'> = {}): void {
+export function addEntry(
+  kind: EntryKind,
+  text: string,
+  extra: Pick<Entry, 'source' | 'action' | 'turnId' | 'speaker'> = {}
+): void {
   push({ kind, text, ...extra })
 }
 

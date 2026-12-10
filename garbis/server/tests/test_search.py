@@ -129,26 +129,36 @@ async def test_search_turned_off_answers_normally(monkeypatch):
 
 
 @pytest.mark.parametrize("answer, searched", [(True, True), (False, False)])
-async def test_locked_in_hinted_question_gets_the_search_check(answer, searched):
+async def test_locked_in_question_lets_him_decide_to_search(answer, searched):
     brain = FakeBrain(replies=["Yes."])
     brain.search_answer = answer
     searcher = FakeSearcher()
     g, app, _, _ = make_garbis(brain, searcher=searcher)
     await hear(g, "hey garbis is he still the ceo of tesla")
     await idle(g)
-    assert brain.search_asked == ["hey garbis is he still the ceo of tesla"]
+    assert brain.routed == ["hey garbis is he still the ceo of tesla"]
     assert bool(searcher.queries) is searched
     assert app.heard()[0][1] == ("search" if searched else "reply")
 
 
-async def test_regular_mode_skips_the_search_check():
+async def test_regular_mode_skips_the_decide_check():
     brain = FakeBrain()
     brain.spec = {"route": False}
+    brain.search_answer = True
     searcher = FakeSearcher()
     g, app, _, _ = make_garbis(brain, searcher=searcher)
     await hear(g, "hey garbis is he still the ceo of tesla")
     await idle(g)
-    assert brain.search_asked == [] and searcher.queries == []
+    assert brain.routed == [] and searcher.queries == []
+
+
+async def test_decided_search_without_a_searcher_just_answers():
+    brain = FakeBrain(replies=["Probably."])
+    brain.search_answer = True
+    g, app, _, voice = make_garbis(brain)                 # no SearXNG
+    await hear(g, "hey garbis is he still the ceo of tesla")
+    await idle(g)
+    assert app.heard()[0][1] == "reply" and voice.spoken == ["Probably."]
 
 
 # ---- guests ask first ----

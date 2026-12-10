@@ -83,6 +83,9 @@ button {
   top: 6px;
   right: 8px;
   display: flex;
+  flex-wrap: wrap; /* a narrow window or a phone: a second row instead of running off the left edge */
+  justify-content: flex-end;
+  max-width: calc(100% - 16px);
   align-items: center;
   gap: 6px;
   opacity: 0.45;
@@ -309,6 +312,27 @@ button {
 .update-row button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* chatty mode that Garbis turned on himself: a small dot in the corner */
+.icon-auto {
+  position: relative;
+}
+
+.icon-auto::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
 }
 
 .icon-active {

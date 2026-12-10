@@ -664,13 +664,14 @@ async def test_wider_chat_and_clip_phrases_need_the_wake_word(monkeypatch):
     assert ran == ["clip"] and brain.routed == []
 
 
-async def test_routed_answer_and_plain_questions():
+async def test_every_question_gets_the_decide_check_but_greetings_dont():
     g, app, brain, voice = make_garbis()
-    await hear(g, "hey garbis do you like that song")              # hint word -> checked, stays an answer
+    await hear(g, "hey garbis what's the capital of france")       # 2026-12-10: no hint word needed any more
     await idle(g)
-    await hear(g, "hey garbis what's the capital of france")       # no hint word -> no check at all
+    g.followup_until = 0.0                                         # a new conversation
+    await hear(g, "hey garbis")                                    # nothing to decide
     await idle(g)
-    assert brain.routed == ["hey garbis do you like that song"]
+    assert brain.routed == ["hey garbis what's the capital of france"]
     assert [a for _, a in app.heard()] == ["reply", "reply"]
     assert brain.images == [None, None]
 

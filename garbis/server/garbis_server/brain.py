@@ -22,8 +22,14 @@ log = logging.getLogger(__name__)
 
 
 def tag(text: str, source: str) -> str:
-    """Desktop (guest) messages are marked so one system prompt serves both sources."""
-    return config.GUEST_TAG + text if source == "desktop" else text
+    """Desktop (guest) messages are marked so one system prompt serves every source. "room" / "room:NAME" (2026-12-10,
+    voices.py): someone else talking into my mic."""
+    if source == "desktop":
+        return config.GUEST_TAG + text
+    if source.startswith("room"):
+        name = source.partition(":")[2]
+        return f"[in the room: {name}] {text}" if name else f"[in the room] {text}"
+    return text
 
 
 class Brain:
@@ -166,27 +172,30 @@ class Brain:
         )
         return reply["message"]["content"]
 
-    async def route(self, text: str, source: str) -> str:
-        """Smart routing: "LOOK" or "ANSWER" for a hinted message that didn't match an exact phrase.
-        Same prefix as a real turn (system prompt + memory), so it only reads the new message."""
-        messages = self._history() + [{"role": "user", "content": tag(text, source) + config.ROUTE_PROMPT}]
+    async def decide(self, text: str, source: str, heard: bool = False) -> str:
+        """ "Let him decide" (config.DECIDE_ROUTE_PROMPT, 2026-12-10): ANSWER, SEARCH, LOOK or HEARD, for a message
+        no keyword caught. HEARD only counts when something was overheard lately (`heard`), else it's ANSWER. Same prefix as a real turn, so it only reads
+        the new message (~0.15 s on the RTX 3060). Anything unclear is ANSWER."""
+        prompt = config.DECIDE_ROUTE_PROMPT                # HEARD always offered (it steers away from LOOK)
+        messages = self._history() + [{"role": "user", "content": tag(text, source) + prompt}]
         reply = await self.client.chat(
             model=self.model, messages=messages, stream=False, think=False,
             keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.0),
         )
         words = re.findall(r"[A-Z]+", reply["message"]["content"].upper())
-        return "LOOK" if words and words[0] in ("YES", "LOOK") else "ANSWER"
+        choice = next((w for w in words if w in ("ANSWER", "SEARCH", "LOOK", "HEARD")), "ANSWER")
+        return "ANSWER" if choice == "HEARD" and not heard else choice
 
-    async def should_search(self, text: str, source: str) -> bool:
-        """Locked in: does this hinted question need the internet (config.SEARCH_ROUTE_PROMPT)? Same prefix as a
-        real turn, so the cache holds."""
-        messages = self._history() + [{"role": "user", "content": tag(text, source) + config.SEARCH_ROUTE_PROMPT}]
+    async def heard_query(self, heard: str, question: str) -> str:
+        """ "look up if she's right": a short web search query from what was overheard (config.HEARD_QUERY_PROMPT)."""
+        prompt = config.HEARD_QUERY_PROMPT.replace("{heard}", heard).replace("{question}", question)
+        messages = self._history() + [{"role": "user", "content": prompt}]
         reply = await self.client.chat(
             model=self.model, messages=messages, stream=False, think=False,
-            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.0),
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=24, temperature=0.0),
         )
-        words = re.findall(r"[A-Z]+", reply["message"]["content"].upper())
-        return bool(words) and words[0] in ("YES", "SEARCH")
+        lines = [ln.strip() for ln in reply["message"]["content"].splitlines() if ln.strip()]
+        return lines[0].strip('"\'“”.').strip() if lines else ""
 
     async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
                                context: str = "", long: bool = False) -> AsyncIterator[str]:
