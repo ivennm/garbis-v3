@@ -36,6 +36,9 @@ def match(text: str) -> Optional[str]:
         return switch
     if any(f" {p} " in f" {phrase} " for p in config.FORGET_PHRASES):
         return "forget"
+    lt = longterm_command(phrase)
+    if lt:
+        return lt
     channel = channel_command(text)
     if channel:
         return channel[0]
@@ -90,6 +93,34 @@ def voice_command(text: str) -> Optional[tuple[str, str]]:
             intro = re.search(rf"\b(?:this is|meet|here'?s|it'?s)\s+{_NAME}\b", p)
             name = _voice_name(intro.group(1)) if intro else ""
         return (kind, name) if name else None
+    return None
+
+
+# Permanent memory (2026-12-10, longterm.py). "remember" needs something after it that's a fact ("remember that
+# ...", "remember my ...", "remember Christy plays support"), and not a question to him ("do you remember when").
+_LT_MEMORY = r"(?:your |the |my )?(?:(?:long term|longterm|long-term|permanent|forever) )?memory"
+_LT_REMEMBER = re.compile(
+    r"\b(?:(?:please |always |)remember|memorize|memorise|don'?t forget|never forget|keep in mind|note|make a note)"
+    r"\s+(?:that|this|my|i|i'm|im|i've|ive|we|we're|our|me|he|she|they|[a-z]+ is|[a-z]+ plays|[a-z]+ likes)\s+[a-z']+"
+    rf"|\b(?:add|put|save|store|write)\b.*\b(?:to|in|into) {_LT_MEMORY}"
+    r"|\bremember (?:this|that) (?:for good|forever|permanently)")
+_LT_NOT_REMEMBER = re.compile(r"\b(?:do|did|can|could|will|would|you|u) (?:you |u )?remember\b|\bremember (?:when|what|who|how|"
+                              r"where|why|if|the time|that time)\b|\bremember to\b|\bremember me\b")
+_LT_FORGET = re.compile(
+    rf"\b(?:forget|delete|remove|erase|drop)\b.*\b(?:from|out of) {_LT_MEMORY}"
+    r"|\b(?:forget|stop remembering)\s+(?:that|about|my|i|i'm|im|we|our)\s+\w+"
+    r"|\bforget\s+(?:what you know about|everything (?:you know )?about)\s+\w+")
+_LT_NOT_FORGET = re.compile(r"\bforget (?:it|that|about it|about that|what i said|i said that|i asked)$|"
+                            r"\b(?:don'?t|never|didn'?t|did you|you) forget\b|\bforget about it\b")
+
+
+def longterm_command(phrase: str) -> Optional[str]:
+    """ "lt_remember" ("garbis, remember that my favorite game is Fortnite") / "lt_forget" ("garbis, forget that I
+    play Valorant", "remove Christy from your memory") or None. Wiping it all isn't a command on purpose."""
+    if _LT_FORGET.search(phrase) and not _LT_NOT_FORGET.search(phrase):
+        return "lt_forget"
+    if _LT_REMEMBER.search(phrase) and not _LT_NOT_REMEMBER.search(phrase):
+        return "lt_remember"
     return None
 
 

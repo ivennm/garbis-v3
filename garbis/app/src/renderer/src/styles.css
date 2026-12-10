@@ -511,3 +511,56 @@ button {
   padding: 14px 28px;
   border-radius: 10px;
 }
+
+/* Settings > Memory: permanent facts, deleted one at a time */
+.facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.fact-kind {
+  flex: none;
+  min-width: 52px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+
+.fact-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts button {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+
+.facts button.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.fact-confirm {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}

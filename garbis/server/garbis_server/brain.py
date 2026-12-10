@@ -8,6 +8,7 @@ The system prompt never changes within a mode and memory is append-only, so Olla
 has to read the new message each turn (0.3 s to first word instead of 2.4 s).
 """
 import base64
+import json
 import logging
 import re
 from typing import AsyncIterator
@@ -33,8 +34,9 @@ def tag(text: str, source: str) -> str:
 
 
 class Brain:
-    def __init__(self, memory: Memory, mode: str = config.DEFAULT_MODE, client=None):
+    def __init__(self, memory: Memory, mode: str = config.DEFAULT_MODE, client=None, longterm=None):
         self.memory = memory
+        self.longterm = longterm          # longterm.LongTerm (permanent facts, in the system prompt), or None
         self.mode = mode if mode in config.MODES else config.DEFAULT_MODE
         self.client = client or ollama.AsyncClient(host=config.OLLAMA_HOST)
         self.vision_used = False          # the vision model was loaded for a look; restore() undoes it
@@ -52,8 +54,14 @@ class Brain:
         return {"num_ctx": s["num_ctx"], "temperature": s["temperature"], "num_predict": s["num_predict"],
                 "num_gpu": config.OLLAMA_NUM_GPU, **extra}
 
+    def system_prompt(self, base: str) -> str:
+        """The mode's system prompt + permanent memory (longterm.py). The facts change rarely, so the prompt cache
+        holds; a change costs one re-prime."""
+        return base + (self.longterm.prompt_block() if self.longterm is not None else "")
+
     def _history(self) -> list[dict]:
-        return [{"role": "system", "content": self.spec["system"]}] + [dict(m) for m in self.memory.messages]
+        return ([{"role": "system", "content": self.system_prompt(self.spec["system"])}]
+                + [dict(m) for m in self.memory.messages])
 
     def messages(self, text: str, source: str, context: str = "", long: bool = False) -> list[dict]:
         """`context` (e.g. recent chat) wraps this message only; memory keeps just `text`. If it contains
@@ -197,6 +205,36 @@ class Brain:
         lines = [ln.strip() for ln in reply["message"]["content"].splitlines() if ln.strip()]
         return lines[0].strip('"\'“”.').strip() if lines else ""
 
+    async def longterm_fact(self, request: str) -> tuple[str, str]:
+        """ "garbis, remember that Christy plays support" -> ("person", "Christy plays support"); ("none", "") if
+        there's nothing to keep. Same prefix as a real turn (so "remember that" can mean what we just said)."""
+        prompt = config.LONGTERM_REMEMBER_PROMPT.replace("{request}", request)
+        messages = self._history() + [{"role": "user", "content": prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False, format="json",
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=80, temperature=0.0),
+        )
+        try:
+            data = json.loads(reply["message"]["content"])
+        except ValueError:
+            return "none", ""
+        if not isinstance(data, dict):
+            return "none", ""
+        kind = str(data.get("kind", "note")).strip().lower()
+        kind = {"friend": "person", "people": "person", "family": "person"}.get(kind, kind)
+        fact = " ".join(str(data.get("fact", "")).split()).strip().rstrip(".")
+        return ("none", "") if kind == "none" or not fact else (kind, fact)
+
+    async def longterm_match(self, request: str, numbered: str) -> list[int]:
+        """ "garbis, forget that I play Valorant" -> the numbers (1-based) of the facts it means, [] for none."""
+        prompt = config.LONGTERM_FORGET_PROMPT.replace("{facts}", numbered).replace("{request}", request)
+        messages = self._history() + [{"role": "user", "content": prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False, format="json",
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=24, temperature=0.0),
+        )
+        return sorted({int(n) for n in re.findall(r"\d+", reply["message"]["content"])})
+
     async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
                                context: str = "", long: bool = False) -> AsyncIterator[str]:
         """With `image` (a JPEG of the screen), the vision model answers instead; call restore() afterwards."""
@@ -207,7 +245,8 @@ class Brain:
         else:
             self.vision_used = True
             # its own short prompt, no memory (see config.VISION_SYSTEM); the reply still goes into memory
-            messages = [{"role": "system", "content": config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM)},
+            system = self.system_prompt(config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM))
+            messages = [{"role": "system", "content": system},
                         {"role": "user", "content": tag(text, source), "images": [base64.b64encode(image).decode()]}]
             model, options = config.VISION_MODEL, dict(config.VISION_OPTIONS)
             await self.only_loaded(model)    # the talking model makes room; restore() brings it back

@@ -227,6 +227,8 @@ Audio upstream is about 32 KB/s per source.
 | `mic_muted` | `muted` | so the server doesn't wait on a muted mic |
 | `chat_off` | `off` | the chat button: no "what's chat saying" recaps, no answers to viewers' `@garbis` messages; sent on welcome and on every change |
 | `set_switch` | `name: "constant_watch" \| "chatty", on` | a mode button (corner, tray, settings); the server answers every app with `switches` |
+| `longterm_get` | | sent on `welcome`; the server answers with `longterm` |
+| `longterm_delete` | `id` | Settings > Memory: forget one fact (the panel asks first); the server answers with `longterm` |
 | `screen_unavailable` | `request_id, reason` | screen vision is off, or the capture failed (e.g. no macOS permission) |
 
 ### 5.3 Server → app
@@ -244,6 +246,7 @@ Audio upstream is about 32 KB/s per source.
 | `timing` | `turn_id, heard_s, first_text_s, first_audio_s, total_s` | first-audio time comes from `clip_started` |
 | `error` | `code, message` | e.g. `bad_token` (then the server closes), `brain_down` |
 | `switches` | `constant_watch, chatty, chatty_auto` | stackable modes (§8g), also inside `welcome`; `chatty_auto`: Garbis turned chatty on himself |
+| `longterm` | `facts: [{id, kind, text, added, source}], max` | permanent memory (§8h), on `longterm_get` and on every change |
 | `capture_screen` | `request_id` | send a fresh screenshot now (a screen question came in) |
 
 `protocol` is a version number. The app shows "update the app" if the server's version is newer than it understands.
@@ -302,6 +305,7 @@ The "make up a number" sentence is **only in low mode** (PLAN.md §5).
 - **The list is only ever appended to.** When it goes over `MEMORY_SIZE` exchanges (10), the oldest half is dropped in one go, and the cache is re-primed in the background as soon as Garbis is idle.
 - **Saved to `data/memory.json`** after every turn, and reloaded and re-primed at startup.
 - **Memory is shared across modes.** A mode switch rebuilds the system prompt, which is a cache miss anyway because the model changes.
+- **Permanent memory** (§8h) is a block at the end of the system prompt. It changes rarely; a change re-primes the cache once, like an eviction.
 
 ---
 
@@ -381,6 +385,16 @@ Every chat message (the word filter's hidden ones too) goes to `Moderator.on_cha
 - **By voice:** "garbis, constant watch on/off", "garbis, chatty mode (on/off)" (`SWITCH_PHRASES`; mic, "garbis", my voice), with a short spoken line. Buttons are silent.
 - **Auto (chatty):** `set_switch(..., by="auto")` turns it on/off without a word; after I flip it myself he leaves it alone for `CHATTY_MANUAL_HOLD_S` (10 min).
 - Constant watch turns screen vision on in the desktop app if it was off.
+
+## 8h. Permanent memory (added 2026-12-10)
+
+- `longterm.py`: `data/longterm.json`, short facts `{id, kind (person|game|preference|note), text, added, source (me|voice|twitch)}`, written as me ("My favorite game is Fortnite"). Max `LONGTERM_MAX_FACTS` (40); full means new ones are refused, never pushed out.
+- `Brain.system_prompt()` adds them to the mode's system prompt (and to the vision prompt) as `LONGTERM_PROMPT`. Every change posts `longterm` and calls `on_memory_changed(True)` → re-prime when idle.
+- **Remember** (`lt_remember`: "garbis, remember that ...", "don't forget that ...", "add that to your memory"; mic, "garbis", my voice): `brain.longterm_fact()` (JSON, ~0.4 s on qwen3:4b) writes one fact with a kind; "that" can mean what we just said, since it sees the conversation. He says it back with I/my swapped (`spoken_fact`).
+- **Forget** (`lt_forget`: "garbis, forget that I play Valorant", "remove Christy from your memory"): `brain.longterm_match()` picks fact numbers from a numbered list (JSON, ~0.2 s; 8/8 on the test set where "numbers or NONE" was 3/8). He reads them back, "Forget this: ...?", and only my yes within `LONGTERM_ANSWER_S` removes them. Over `LONGTERM_FORGET_MAX` (3) matches: "be more specific". "forget it" / "forget about it" are not commands.
+- **Never everything**: "forget everything" / "clear your memory" stay short-term only (`FORGET_LINE` says permanent memory is kept). No voice command or button wipes it all.
+- **Facts he adds himself** (quietly, never when full): learning a friend's voice (`LONGTERM_VOICE_FACT`, removed again by "forget Christy's voice") and setting the Twitch game (`LONGTERM_GAME_FACT`).
+- **App**: Settings > Memory lists them; Delete → Forget it / Keep, one at a time.
 
 ## 9. Text for speech
 

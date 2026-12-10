@@ -1,7 +1,7 @@
 /** App state (zustand). The controller writes it; components read it. */
 import { create } from 'zustand'
 import type { Settings } from '../../../shared/types'
-import type { FaceState, HeardAction, Mode, ModeStatus, Switches } from '../net/protocol'
+import type { FaceState, Fact, HeardAction, Mode, ModeStatus, Switches } from '../net/protocol'
 import type { ConnStatus } from '../net/socket'
 
 export type EntryKind = 'heard' | 'said' | 'timing' | 'system' | 'error'
@@ -38,6 +38,8 @@ export interface GarbisState {
   screenLive: boolean // screenshots are being sent (screen vision on and working)
   screenError: string | null
   switches: Switches
+  longterm: Fact[] | null // null: the server hasn't sent it (older server, or not connected yet)
+  longtermMax: number
   settings: Settings | null
   panel: Panel
   transcript: Entry[]
@@ -64,6 +66,8 @@ export const initialState: GarbisState = {
   screenLive: false,
   screenError: null,
   switches: { constant_watch: false, chatty: false, chatty_auto: false },
+  longterm: null,
+  longtermMax: 0,
   settings: null,
   panel: 'none',
   transcript: []

@@ -25,6 +25,15 @@ export interface Switches {
 }
 export type SwitchName = 'constant_watch' | 'chatty'
 
+/** Permanent memory (server longterm.py): facts Garbis keeps for good, written as me ("I", "my"). */
+export interface Fact {
+  id: string
+  kind: 'person' | 'game' | 'preference' | 'note' | (string & {})
+  text: string
+  added: string // YYYY-MM-DD
+  source: 'me' | 'voice' | 'twitch' | (string & {})
+}
+
 export type ServerMessage =
   | {
       type: 'welcome'
@@ -36,6 +45,7 @@ export type ServerMessage =
       switches?: Switches // servers before 2026-12-10 don't send it
     }
   | ({ type: 'switches' } & Switches)
+  | { type: 'longterm'; facts: Fact[]; max: number }
   | { type: 'session'; active: boolean; active_device: string | null }
   | { type: 'state'; state: FaceState; source: string | null }
   | { type: 'heard'; source: string; text: string; action: HeardAction; speaker?: string } // speaker: not me, on my mic
@@ -73,6 +83,8 @@ export type ClientMessage =
   | { type: 'mic_muted'; muted: boolean }
   | { type: 'chat_off'; off: boolean }
   | { type: 'set_switch'; name: SwitchName; on: boolean }
+  | { type: 'longterm_get' }
+  | { type: 'longterm_delete'; id: string }
   | { type: 'screen_unavailable'; request_id: number; reason: string }
 
 /** Error codes after which the server closes the socket and retrying won't help. */

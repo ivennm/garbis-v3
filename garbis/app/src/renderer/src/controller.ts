@@ -119,6 +119,11 @@ class Controller {
     this.socket?.send({ type: 'set_switch', name, on: !useGarbis.getState().switches[name] })
   }
 
+  /** Permanent memory: one fact at a time, never all (the panel asks first). */
+  deleteFact(id: string): void {
+    this.socket?.send({ type: 'longterm_delete', id })
+  }
+
   takeOver(): void {
     this.socket?.send({ type: 'take_over' })
   }
@@ -236,6 +241,7 @@ class Controller {
       case 'welcome':
         useGarbis.setState({ mode: m.mode, modeStatus: m.mode_status, model: m.model })
         if (m.switches) this.onSwitches(m.switches)
+        this.socket?.send({ type: 'longterm_get' }) // older servers ignore it
         this.socket?.send({ type: 'mic_muted', muted: useGarbis.getState().muted })
         this.sendChatOff()
         break
@@ -265,6 +271,9 @@ class Controller {
         break
       case 'switches':
         this.onSwitches(m)
+        break
+      case 'longterm':
+        useGarbis.setState({ longterm: m.facts, longtermMax: m.max })
         break
       case 'chat_off': // switched by voice: save it so the button, tray and next connect agree
         if (this.settings.chatEnabled === m.off) void this.updateSettings({ chatEnabled: !m.off })

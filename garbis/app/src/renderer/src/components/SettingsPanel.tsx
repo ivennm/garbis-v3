@@ -108,6 +108,66 @@ function MissingOption({ id, list }: { id: string; list: MediaDeviceInfo[] }) {
   return <option value={id}>Saved device (not connected)</option>
 }
 
+const KIND_LABEL: Record<string, string> = { person: 'Person', game: 'Game', preference: 'Likes', note: 'Note' }
+const SOURCE_LABEL: Record<string, string> = { voice: 'learned a voice', twitch: 'set the game' }
+
+/** Permanent memory (server longterm.py): what Garbis keeps for good. Deleting is one fact at a time, with a
+ * second click to confirm; there's no "delete all" on purpose. */
+function MemorySection({ canEdit }: { canEdit: boolean }) {
+  const facts = useGarbis((s) => s.longterm)
+  const max = useGarbis((s) => s.longtermMax)
+  const [confirming, setConfirming] = useState<string | null>(null)
+
+  if (facts === null) return null // a server without permanent memory
+  return (
+    <section>
+      <h2>Memory</h2>
+      <p className="hint">
+        Things Garbis remembers for good ({facts.length} of {max}). Say "garbis, remember that ..." to add one,
+        "garbis, forget that ..." to remove one.
+      </p>
+      {facts.length === 0 && <p className="hint">Nothing yet.</p>}
+      <ul className="facts">
+        {facts.map((f) => (
+          <li key={f.id}>
+            <span className="fact-kind">{KIND_LABEL[f.kind] ?? f.kind}</span>
+            <span className="fact-text">
+              {f.text}
+              <span className="hint">
+                {' '}
+                · {f.added}
+                {SOURCE_LABEL[f.source] ? ` · ${SOURCE_LABEL[f.source]}` : ''}
+              </span>
+            </span>
+            {canEdit &&
+              (confirming === f.id ? (
+                <span className="fact-confirm">
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => {
+                      controller.deleteFact(f.id)
+                      setConfirming(null)
+                    }}
+                  >
+                    Forget it
+                  </button>
+                  <button type="button" onClick={() => setConfirming(null)}>
+                    Keep
+                  </button>
+                </span>
+              ) : (
+                <button type="button" title="Forget this" onClick={() => setConfirming(f.id)}>
+                  Delete
+                </button>
+              ))}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export default function SettingsPanel() {
   const saved = useGarbis((s) => s.settings)
   const level = useGarbis((s) => s.micLevel)
@@ -213,6 +273,8 @@ export default function SettingsPanel() {
         </label>
         {!canToggle && <p className="hint">Connect (and use Garbis on this device) to change them.</p>}
       </section>
+
+      <MemorySection canEdit={canToggle} />
 
       <section>
         <h2>Microphone</h2>

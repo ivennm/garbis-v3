@@ -94,6 +94,9 @@ class FakeBrain:
         self.heard_queries: list[tuple[str, str]] = []
         self.heard_query_answer = "is the moon made of cheese"
         self.sources: list[str] = []                  # source passed to each stream_sentences call
+        self.longterm_answer = ("game", "My favorite game is Fortnite")   # what longterm_fact() writes
+        self.longterm_numbers: list[int] = [1]        # what longterm_match() picks
+        self.longterm_asks: list[str] = []
 
     async def stream_sentences(self, text, source, image=None, context="", long=False):
         self.sources.append(source)
@@ -132,6 +135,16 @@ class FakeBrain:
         if self.search_answer:
             return "SEARCH"
         return self.route_answer if (self.route_answer != "HEARD" or heard) else "ANSWER"
+
+    async def longterm_fact(self, request):
+        self.longterm_asks.append(request)
+        await asyncio.sleep(0)
+        return self.longterm_answer
+
+    async def longterm_match(self, request, numbered):
+        self.longterm_asks.append(request)
+        await asyncio.sleep(0)
+        return list(self.longterm_numbers)
 
     async def heard_query(self, heard, question):
         self.heard_queries.append((heard, question))
@@ -250,7 +263,7 @@ class FakeVoices:
 
 
 def make_garbis(brain=None, app=None, transcript=None, searcher=None, voices=None, switches=None,
-                on_switches_changed=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
+                on_switches_changed=None, longterm=None) -> tuple[Garbis, FakeApp, FakeBrain, FakeVoice]:
     app = app or FakeApp()
     brain = brain or FakeBrain()
     voice = FakeVoice()
@@ -258,6 +271,7 @@ def make_garbis(brain=None, app=None, transcript=None, searcher=None, voices=Non
     app.player = player
     g = Garbis(RemoteUI(app.post), brain, voice, player, FakeSTT(), Commands(), app.post, transcript=transcript,
                searcher=searcher, voices=voices, switches=switches,
-               on_switches_changed=lambda: on_switches_changed() if on_switches_changed else None)
+               on_switches_changed=lambda: on_switches_changed() if on_switches_changed else None,
+               longterm=longterm)
     app.garbis = g
     return g, app, brain, voice

@@ -19,6 +19,7 @@ from .brain import Brain
 from .announcer import Announcer
 from .commands import Commands
 from .conversation import Garbis
+from .longterm import LongTerm
 from .memory import Memory
 from .moderation import FLAGS_FILE, Moderator
 from .remote import RemotePlayer, RemoteUI
@@ -37,6 +38,7 @@ STATIC = config.SERVER_DIR / "static"
 WEB = STATIC / "web"                  # browser build of the app: cd app && npm run build:web
 STATE_FILE = "state.json"
 MEMORY_FILE = "memory.json"
+LONGTERM_FILE = "longterm.json"     # permanent memory (longterm.py)
 STARTUP_WARM_S = 45                # longest startup waits for Ollama before opening for apps
 UPDATES_DIR = "updates"            # app installers + latest*.yml, filled by tools/pull_release.sh
 
@@ -47,6 +49,7 @@ class Server:
         self.stt = Transcriber()
         self.sessions = SessionManager()
         self.memory = Memory(config.DATA_DIR / MEMORY_FILE, config.MEMORY_SIZE)
+        self.longterm = LongTerm(config.DATA_DIR / LONGTERM_FILE)
         self.brain: Brain | None = None
         self.twitch = Twitch()
         self.chat = ChatReader(self.twitch)
@@ -64,8 +67,9 @@ class Server:
 
         await asyncio.to_thread(self.voices.load)                   # who's talking (CPU, ~40 MB model)
         self.memory.load()                                          # 2. memory + mode
+        self.longterm.load()                                        #    + permanent memory (in the system prompt)
         state = store.read_json(config.DATA_DIR / STATE_FILE, {})
-        self.brain = Brain(self.memory, mode=state.get("mode", config.DEFAULT_MODE))
+        self.brain = Brain(self.memory, mode=state.get("mode", config.DEFAULT_MODE), longterm=self.longterm)
 
         try:                                                        # 3. LLM warm + cached
             # Bounded (2026-12-10): with the brain PC off, each Ollama connect waited ~2 min on TCP retries,
@@ -80,6 +84,7 @@ class Server:
             on_memory_changed=self._memory_changed, on_mode_changed=self._mode_changed, chat=self.chat,
             transcript=self.transcript, searcher=Searcher() if config.SEARCH_ENABLED else None,
             voices=self.voices, switches=state.get("switches"), on_switches_changed=self._save_state,
+            longterm=self.longterm,
         )
         self.sessions.handler = self.garbis
         self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)

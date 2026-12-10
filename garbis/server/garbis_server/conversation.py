@@ -34,6 +34,7 @@ from typing import Callable, Optional
 from . import PROTOCOL_VERSION, __version__, commands, config
 from . import search
 from .moderation import answer_of
+from .longterm import spoken_fact
 from .overheard import Overheard, wants_heard, wants_heard_search
 from . import overheard as overheard_mod
 from .vad import SpeechEvent, SpeechSegmenter
@@ -263,7 +264,7 @@ class Garbis:
                  on_memory_changed: Optional[Callable[[bool], None]] = None,
                  on_mode_changed: Optional[Callable[[str], None]] = None, chat=None, transcript=None,
                  searcher=None, voices=None, switches: Optional[dict] = None,
-                 on_switches_changed: Optional[Callable[[], None]] = None):
+                 on_switches_changed: Optional[Callable[[], None]] = None, longterm=None):
         self.ui = ui
         self.brain = brain
         self.voice = voice
@@ -278,6 +279,9 @@ class Garbis:
         self.searcher = searcher                       # search.Searcher, or None (no internet search)
         self.voices = voices                           # voices.Voices, or None (no voice recognition)
         self.overheard = Overheard()                   # what was said near him, not to him (RAM only)
+        self.longterm = longterm                       # longterm.LongTerm (permanent memory), or None
+        self.lt_pending: Optional[list[str]] = None    # fact ids waiting for my yes to "forget this: ...?"
+        self.lt_pending_until = 0.0                    # monotonic; the yes/no window
         # stackable modes (BIG_UPDATE_PLAN.md §1): Garbis's own state, the same on every app, saved by main.py
         self.switches = {name: bool((switches or {}).get(name, False)) for name in config.SWITCHES}
         self.chatty_auto = False                       # chatty was turned on by Garbis himself (§3)
@@ -340,6 +344,10 @@ class Garbis:
                 self.set_chat_off(bool(msg.get("off")), tell_app=False)
             elif kind == "set_switch":
                 self.set_switch(str(msg.get("name")), bool(msg.get("on")), by="app")
+            elif kind == "longterm_get":
+                self._post_longterm()
+            elif kind == "longterm_delete":
+                self._longterm_removed(self.longterm.remove([str(msg["id"])]) if self.longterm else [])
             elif kind == "screen_unavailable":
                 fut = self._screen_requests.pop(int(msg.get("request_id", 0)), None)
                 if fut and not fut.done():
@@ -547,6 +555,10 @@ class Garbis:
                 self._learn_timer = self._spawn(self._learning_timeout(learning))
         elif kind == "voice_forget":
             forgot = self.voices.forget(name)
+            if forgot and name and self.longterm is not None:     # the fact he added when he learned it
+                fact = _voice_fact(name).lower()
+                self._longterm_removed(self.longterm.remove(
+                    [f.id for f in self.longterm.facts if f.source == "voice" and f.text.lower() == fact]))
             await self.say([config.VOICE_FORGOT_LINE.format(who=whose) if forgot
                             else config.VOICE_UNKNOWN_NAME_LINE.format(name=name or "yours")])
         else:
@@ -587,6 +599,8 @@ class Garbis:
             if self._learn_timer:
                 self._learn_timer.cancel()
             whose = "your voice" if learning.name == config.OWNER else f"{learning.display}'s voice"
+            if learning.name != config.OWNER:
+                self.longterm_add("person", _voice_fact(learning.display), "voice")
             await self.say([config.VOICE_LEARNED_LINE.format(who=whose)])
 
     async def _learning_timeout(self, learning):
@@ -622,8 +636,8 @@ class Garbis:
         address = addressing(text)
         if kind == "chat_post" and not called(address):
             kind = None                              # posting to everyone needs "garbis", every time
-        if kind == "forget" and (ev.source != "mic" or not called(address)):
-            kind = None                              # wiping memory: from you, with "garbis"
+        if kind in ("forget", "lt_remember", "lt_forget") and (ev.source != "mic" or not called(address)):
+            kind = None                              # memory: from you, with "garbis"
         if kind and kind.startswith("switch:") and (ev.source != "mic" or not called(address)):
             kind = None                              # stackable modes: from you, with "garbis"
         if kind in ("chat_on", "chat_off") and (ev.source != "mic" or not called(address)):
@@ -656,6 +670,12 @@ class Garbis:
             if yes is not None:
                 self._heard("mic", text, "answer")
                 self._spawn(self.moderator.answer(yes))
+                return
+        if ev.source == "mic" and owner and not kind and self._lt_awaiting():
+            yes = answer_of(text)                    # "forget this: ...?" -> "yes" / "no"
+            if yes is not None:
+                self._heard("mic", text, "answer")
+                self._spawn(self._lt_answer(yes))
                 return
         if ev.source == "mic" and owner and not kind and self._guest_search_awaiting():
             yes = answer_of(text)                    # "should I look that up?" -> "yes" / "no"
@@ -840,6 +860,10 @@ class Garbis:
             if self.on_memory_changed:
                 self.on_memory_changed(True)             # save the empty memory + re-prime the cache
             await self.say([config.FORGET_LINE])
+        elif kind == "lt_remember":
+            await self._lt_remember(text)
+        elif kind == "lt_forget":
+            await self._lt_forget(text)
         elif kind in ("chat_on", "chat_off"):
             self.set_chat_off(kind == "chat_off")
             await self.say([config.CHAT_SWITCH_LINES[kind == "chat_on"]])
@@ -922,6 +946,8 @@ class Garbis:
                     await self.say([config.GAME_NOT_FOUND_LINE.format(query=arg)])
                     return
                 ok = await asyncio.to_thread(twitch.update_channel, game_id=game["id"])
+                if ok:
+                    self.longterm_add("game", config.LONGTERM_GAME_FACT.format(game=game["name"]), "twitch")
                 done, note = config.GAME_SET_LINE.format(game=game["name"]), f"[changed the game] {game['name']}"
             else:
                 if kind == "title_write":
@@ -1265,6 +1291,110 @@ class Garbis:
         ctx, instead = await self._search_context(turn.text, query, config.HEARD_SEARCH_CONTEXT)
         return ctx.replace("{query}", query).replace("{heard}", turn.heard), instead
 
+    # =========================================================
+    # Permanent memory (longterm.py, BIG_UPDATE_PLAN.md §5)
+    # =========================================================
+    def _post_longterm(self):
+        self.post({"type": "longterm", "facts": self.longterm.as_list() if self.longterm else [],
+                   "max": self.longterm.max_facts if self.longterm else 0})
+
+    def _longterm_changed(self):
+        """Every app sees the new list; the system prompt changed, so the cache gets re-read when idle."""
+        self._post_longterm()
+        if self.on_memory_changed:
+            self.on_memory_changed(True)
+
+    def _longterm_removed(self, gone: list):
+        if gone:
+            self._longterm_changed()
+        else:
+            self._post_longterm()
+
+    def longterm_add(self, kind: str, text: str, source: str):
+        """Facts he picks up himself (a voice learned, the game set): quietly, never when full."""
+        if self.longterm is None or self.longterm.find_same(text) or self.longterm.full:
+            return
+        if self.longterm.add(kind, text, source):
+            self._longterm_changed()
+
+    async def _lt_remember(self, text: str):
+        """ "garbis, remember that my favorite game is Fortnite": the brain writes it as one fact, he says it back."""
+        if self.longterm is None:
+            await self.say([config.LONGTERM_FAILED_LINE])
+            return
+        if self.longterm.full:
+            await self.say([config.LONGTERM_FULL_LINE])
+            return
+        await self._cancel_turn()
+        self.ui.set_state("think")
+        try:
+            kind, fact = await self.brain.longterm_fact(text)
+        except Exception as e:
+            log.warning("permanent memory: couldn't write the fact (%s)", e)
+            await self.say([config.LONGTERM_FAILED_LINE])
+            return
+        if not fact:
+            await self.say([config.LONGTERM_NOTHING_LINE])
+            return
+        if self.longterm.find_same(fact):
+            await self.say([config.LONGTERM_ALREADY_LINE])
+            return
+        saved = self.longterm.add(kind, fact, "me")
+        if saved is None:
+            await self.say([config.LONGTERM_FULL_LINE])
+            return
+        self._longterm_changed()
+        await self.say([self._mode_line(config.LONGTERM_SAVED_LINES).format(fact=spoken_fact(saved.text))])
+
+    async def _lt_forget(self, text: str):
+        """ "garbis, forget that I play Valorant": the brain picks the matching facts, he reads them back and only a
+        yes from me removes them. Never more than LONGTERM_FORGET_MAX at once."""
+        if self.longterm is None or not self.longterm.facts:
+            await self.say([config.LONGTERM_NO_MATCH_LINE])
+            return
+        await self._cancel_turn()
+        self.ui.set_state("think")
+        facts = list(self.longterm.facts)
+        try:
+            numbers = await self.brain.longterm_match(text, self.longterm.numbered())
+        except Exception as e:
+            log.warning("permanent memory: couldn't match %r (%s)", text, e)
+            await self.say([config.LONGTERM_FAILED_LINE])
+            return
+        picked = [facts[n - 1] for n in numbers if 1 <= n <= len(facts)]
+        if not picked:
+            await self.say([config.LONGTERM_NO_MATCH_LINE])
+            return
+        if len(picked) > config.LONGTERM_FORGET_MAX:
+            await self.say([config.LONGTERM_TOO_MANY_LINE])
+            return
+        ids = [f.id for f in picked]
+        self.lt_pending = ids
+        self.lt_pending_until = float("inf")           # a yes while he's still asking counts too
+        self.hold_until = max(self.hold_until, self.lt_pending_until)
+        line = (config.LONGTERM_ASK_ONE.format(fact=spoken_fact(picked[0].text)) if len(picked) == 1 else
+                config.LONGTERM_ASK_MANY.format(facts="; ".join(spoken_fact(f.text) for f in picked)))
+        try:
+            await self.say([line])
+        finally:
+            if self.lt_pending == ids:
+                self.lt_pending_until = time.monotonic() + config.LONGTERM_ANSWER_S
+                self.hold_until = self.lt_pending_until
+
+    def _lt_awaiting(self) -> bool:
+        return self.lt_pending is not None and time.monotonic() < self.lt_pending_until
+
+    async def _lt_answer(self, yes: bool):
+        ids, self.lt_pending = self.lt_pending, None
+        self.lt_pending_until = self.hold_until = 0.0
+        if not ids:
+            return
+        if not yes:
+            await self.say([config.LONGTERM_KEPT_LINE])
+            return
+        self._longterm_removed(self.longterm.remove(ids))
+        await self.say([config.LONGTERM_FORGOT_LINE])
+
     def _guest_search_awaiting(self) -> bool:
         return self.guest_search is not None and time.monotonic() < self.guest_search_until
 
@@ -1370,3 +1500,7 @@ class Garbis:
 def _log_task_error(task: asyncio.Task):
     if not task.cancelled() and task.exception():
         log.error("task error: %r", task.exception())
+
+
+def _voice_fact(name: str) -> str:
+    return config.LONGTERM_VOICE_FACT.format(name=name)

@@ -234,7 +234,7 @@ CHAT_DISABLED_LINE = "Chat commands are off, so I'm not reading chat. Say turn o
 # "garbis, forget everything" (2026-12-08): empties his conversation memory, no restart needed
 FORGET_PHRASES = ("forget everything", "forget all of that", "forget our conversation", "clear your memory",
                   "clear memory", "wipe your memory", "reset your memory", "erase your memory")
-FORGET_LINE = "Done, my memory's wiped. Fresh start."
+FORGET_LINE = "Done, our conversation's wiped. Things you asked me to remember for good are still there."
 # "garbis, turn off/on chat commands" (2026-12-02): the same switch as the app's chat button
 CHAT_SWITCH_PHRASES = ("chat commands", "chat command", "chat controls", "chat replies", "chat responses")
 CHAT_SWITCH_LINES = {
@@ -786,3 +786,41 @@ SWITCH_LINES = {
     ("chatty", False): {"low": "Chatty mode off. I'll keep it down.", "high": "Chatty mode off."},
 }
 CHATTY_MANUAL_HOLD_S = 600         # after I flip chatty myself, he won't switch it on his own for this long (§3)
+
+# =========================
+# PERMANENT MEMORY (2026-12-10, longterm.py, BIG_UPDATE_PLAN.md §5): facts kept for good, in the system prompt.
+# "garbis, remember that ..." adds one; "garbis, forget that ..." removes one (or a few) after a yes. Never all.
+# =========================
+LONGTERM_MAX_FACTS = 40            # ~25 words each: ~1300 tokens of the 4096 context at most
+LONGTERM_PROMPT = ("\n\nThings I asked you to remember for good (\"I\" and \"my\" mean me, your owner). Use them "
+                   "when they matter, don't recite them unless I ask:\n{facts}")
+# The brain turns my request into one fact (format=json). "this" / "that" can point at the conversation, which it sees.
+LONGTERM_REMEMBER_PROMPT = (
+    "[I want you to remember this for good: \"{request}\"\n"
+    "Write it as ONE short fact in my words, \"I\" and \"my\" meaning me (e.g. \"My favorite game is Fortnite\", "
+    "\"Christy is my friend, she plays support\"). If it points at something we just talked about, spell that out. "
+    "Kind: person (someone I know), game (a game I play), preference (something I like or want), or note. "
+    "Answer only with JSON: {\"kind\": \"...\", \"fact\": \"...\"}. If there's nothing to remember, "
+    "{\"kind\": \"none\", \"fact\": \"\"}.]")
+# 2026-12-10 on qwen3:4b-instruct: this one 8/8 (~0.1 s); "answer with the numbers, or NONE" was 3/8 (NONE for
+# "forget about my brother", and the last fact tacked onto every answer)
+LONGTERM_FORGET_PROMPT = (
+    "[Task: pick facts to delete. Facts:\n{facts}\n\nMy request: \"{request}\"\nWhich fact numbers is my request "
+    "about? A fact matches if it is about the same thing (same person, game, topic), even in other words. "
+    "Answer only with JSON: {\"numbers\": [...]}, an empty list if none match.]")
+LONGTERM_FORGET_MAX = 3            # more matches than this: "be more specific" (never a big wipe by voice)
+LONGTERM_ANSWER_S = 15             # the yes/no window after "forget that X?"
+LONGTERM_SAVED_LINES = {"low": "Got it, I'll remember: {fact}. Beep.", "high": "Noted for good: {fact}."}
+LONGTERM_ALREADY_LINE = "I already know that."
+LONGTERM_FULL_LINE = ("My permanent memory is full. Ask me to forget something first, or delete something in "
+                      "the app.")
+LONGTERM_NOTHING_LINE = "I didn't catch what to remember."
+LONGTERM_ASK_ONE = "Forget this: {fact}?"
+LONGTERM_ASK_MANY = "Forget these: {facts}?"
+LONGTERM_FORGOT_LINE = "Done, forgotten."
+LONGTERM_KEPT_LINE = "Okay, keeping it."
+LONGTERM_NO_MATCH_LINE = "I don't have anything like that in my permanent memory."
+LONGTERM_TOO_MANY_LINE = "That matches a lot of things I remember. Be more specific, or delete them in the app."
+LONGTERM_VOICE_FACT = "{name} is someone I know; you know their voice"    # added when you learn a friend's voice
+LONGTERM_GAME_FACT = "I play {game} on stream"                           # added when you set the Twitch game
+LONGTERM_FAILED_LINE = "My brain didn't answer, try that again."
