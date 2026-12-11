@@ -186,6 +186,7 @@ async def test_hud_crops_go_through_the_reader_to_the_watcher(monkeypatch):
 
 
 async def test_app_is_told_which_boxes_to_send(monkeypatch):
+    monkeypatch.setattr(config, "HUD_READER", False)          # no measured boxes: the configured ones
     monkeypatch.setattr(config, "HUD_BOXES", [{"id": "health", "x": 0.1, "y": 0.9, "w": 0.1, "h": 0.02}])
     brain = FakeBrain()
     brain.mode = "high"

@@ -915,7 +915,11 @@ WATCH_EVENT_PROMPTS = {
 # monitor every HUD_EVERY_MS and sends them as PNGs (protocol.HUD). Fractions of the screen (0-1), so they work at
 # any resolution with the same HUD scale. Empty until phase 3 measures the Fortnite HUD on real screenshots: then
 # the app sends nothing extra. {"id": "health", "x": 0.03, "y": 0.9, "w": 0.15, "h": 0.02}
-HUD_BOXES: list[dict] = []
+HUD_BOXES: list[dict] = []        # unused since hud.py has measured ones (HUD_READER); kept for other games
+HUD_READER = True                  # 2026-12-10: Fortnite bars measured (hud.BOXES); False = the app sends no crops
+HUD_MAX_OTHER = 0.25               # a crop with more than this share of non-bar colours isn't a bar (menus, map)
+MATE_FALLBACK = "Teammate"          # a teammate callout when he can't tell who: "Teammate, you're low."
+HUD_MATE_NAMES: dict[str, str] = {}   # "mate1" -> a name; empty: the one friend on my call, else "your teammate"
 SCREENSHOT_SAVED_LINES = {"low": "Snap! Saved, beep.", "high": "Saved."}   # "garbis, save a screenshot"
 HUD_EVERY_MS = 750
 # Danger callouts (2026-12-10, phase 5, callouts.py): HUD events -> pre-written lines, no LLM. The HUD reader

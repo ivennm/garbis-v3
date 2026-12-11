@@ -95,6 +95,9 @@ class Server:
         self.watcher = Watcher(self.garbis, has_app=lambda: self.sessions.active is not None)   # constant watch
         self._spawn(self.watcher.run())
         self.garbis.on_hud_read = self.watcher.on_hud              # HUD reads -> danger callouts (phase 5)
+        if config.HUD_READER:
+            from . import hud
+            self.garbis.hud_reader = hud.read                     # Fortnite health / shield / knocked (phase 3)
         self.moderator = Moderator(
             self.twitch, self.brain, self.garbis, has_app=lambda: self.sessions.active is not None,
             path=config.DATA_DIR / FLAGS_FILE, auto_ban=state.get("auto_ban", config.MOD_DEFAULT_AUTO_BAN),

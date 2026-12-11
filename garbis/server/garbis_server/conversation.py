@@ -463,7 +463,8 @@ class Garbis:
 
     def _post_hud(self):
         """Tells the app which HUD rectangles to send, and how often (nothing while constant watch is off)."""
-        boxes = config.HUD_BOXES if self.switches.get("constant_watch") else []
+        from . import hud
+        boxes = (hud.BOXES if config.HUD_READER else config.HUD_BOXES) if self.switches.get("constant_watch") else []
         self.post({"type": "hud_crops", "every_ms": config.HUD_EVERY_MS, "boxes": boxes})
 
     async def _save_screenshot(self):

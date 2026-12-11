@@ -34,6 +34,7 @@ class Hud:
     storm_s: Optional[int] = None          # seconds until the storm moves / closes
     outside_zone: Optional[bool] = None    # outside the next safe zone
     in_storm: Optional[bool] = None        # standing in the storm now
+    knocked: bool = False                  # I'm knocked: the health bar is knock health, no low-health callouts
     teammates: dict[str, tuple[Optional[int], bool]] = field(default_factory=dict)   # name -> (health, knocked)
     t: float = field(default_factory=time.monotonic)
 

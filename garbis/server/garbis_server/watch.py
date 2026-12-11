@@ -160,8 +160,11 @@ class Watcher:
         """A HUD read (phase 3's reader, every ~0.5-1 s): danger callouts right away, pre-written, no LLM. They skip
         the filler cooldown; "garbis, quiet" still silences them; never over me or over his answer to me."""
         g = self.garbis
-        if not g.switches.get("constant_watch") or self.state == "MENU":
-            return
+        if not g.switches.get("constant_watch") or self.state in ("MENU", "DEAD"):
+            return                                                # spectating shows a teammate's bars
+        if "" in hud.teammates:                                   # the bar has no name: my one friend on the call
+            squad = g.voices.squad() if getattr(g, "voices", None) is not None else []
+            hud.teammates[squad[0] if len(squad) == 1 else config.MATE_FALLBACK] = hud.teammates.pop("")
         self.pending += self.callouts.update(hud)
         if self._speaking_callout or not self.pending:
             return
