@@ -1054,3 +1054,25 @@ async def test_remark_while_he_talks_is_still_ignored_and_stop_drops_the_queue()
     await idle(g)
     await asyncio.sleep(0.1)
     assert len(brain.remembered) == 1
+
+
+@pytest.mark.parametrize("text, want", [
+    ("garbis save a screenshot", "screenshot_save"),
+    ("hey garbis, take a screenshot.", "screenshot_save"),
+    ("garbis screenshot this", "screenshot_save"),
+    ("did you see that screenshot", None),
+])
+def test_screenshot_phrases(text, want):
+    from garbis_server import commands
+    assert commands.match(text) == want
+
+
+async def test_save_a_screenshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    g, app, brain, voice = make_garbis()
+    app.screen = b"\xff\xd8fake-jpeg"
+    await hear(g, "garbis save a screenshot")
+    await idle(g)
+    saved = list((tmp_path / "screens").glob("*.jpg"))
+    assert len(saved) == 1 and saved[0].read_bytes() == b"\xff\xd8fake-jpeg"
+    assert voice.spoken == [config.SCREENSHOT_SAVED_LINES["low"]]

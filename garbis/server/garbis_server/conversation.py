@@ -466,6 +466,24 @@ class Garbis:
         boxes = config.HUD_BOXES if self.switches.get("constant_watch") else []
         self.post({"type": "hud_crops", "every_ms": config.HUD_EVERY_MS, "boxes": boxes})
 
+    async def _save_screenshot(self):
+        """ "garbis, save a screenshot": a fresh one of what he sees, to DATA_DIR/screens (the only time a
+        screenshot goes to disk; I ask for it)."""
+        shot = await self.get_screenshot()
+        if shot is None:
+            await self.say([self._cant_see_line()])
+            return
+        folder = config.DATA_DIR / "screens"
+        path = folder / time.strftime("%Y-%m-%d_%H%M%S.jpg")
+        try:
+            await asyncio.to_thread(lambda: (folder.mkdir(parents=True, exist_ok=True), path.write_bytes(shot)))
+        except OSError as e:
+            log.warning("screenshot: couldn't save (%s)", e)
+            await self.say(["I couldn't save it."])
+            return
+        log.info("screenshot saved: %s", path)
+        await self.say([self._mode_line(config.SCREENSHOT_SAVED_LINES)])
+
     def on_active_changed(self, conn):
         self._spawn(self._device_changed(conn))
 
@@ -710,6 +728,8 @@ class Garbis:
             kind = None                              # chat on/off: from you, with "garbis"
         if kind and kind.startswith("mod_") and (self.moderator is None or ev.source != "mic" or not called(address)):
             kind = None                              # ban switches: from you, with "garbis"
+        if kind == "screenshot_save" and (ev.source != "mic" or not called(address)):
+            kind = None                              # saving my screen: from me, with "garbis"
         if kind in ("title_set", "title_write", "game_set", "channel_get") and (
                 ev.source != "mic" or not called(address)):
             kind = None                              # your channel: from you, with "garbis"
@@ -949,6 +969,8 @@ class Garbis:
             await self._chat_recap(text)
         elif kind == "chat_post":
             await self._chat_post(text)
+        elif kind == "screenshot_save":
+            await self._save_screenshot()
         elif kind == "forget":
             await self._cancel_turn()
             self.brain.forget()

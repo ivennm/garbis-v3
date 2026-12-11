@@ -916,6 +916,7 @@ WATCH_EVENT_PROMPTS = {
 # any resolution with the same HUD scale. Empty until phase 3 measures the Fortnite HUD on real screenshots: then
 # the app sends nothing extra. {"id": "health", "x": 0.03, "y": 0.9, "w": 0.15, "h": 0.02}
 HUD_BOXES: list[dict] = []
+SCREENSHOT_SAVED_LINES = {"low": "Snap! Saved, beep.", "high": "Saved."}   # "garbis, save a screenshot"
 HUD_EVERY_MS = 750
 # Danger callouts (2026-12-10, phase 5, callouts.py): HUD events -> pre-written lines, no LLM. The HUD reader
 # (phase 3) still needs real Fortnite screenshots; these thresholds are first guesses to tune in a real match.
