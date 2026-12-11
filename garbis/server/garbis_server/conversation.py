@@ -652,7 +652,7 @@ class Garbis:
         if who is None:
             return "I couldn't tell from that."
         if who.owner:
-            return f"That's you. Match {round(who.score * 100)} out of 100."
+            return f"That's you, {config.OWNER_REAL_NAME}. Match {round(who.score * 100)} out of 100."
         if who.name:
             return f"That sounds like {self.voices.display(who)}. Match {round(who.score * 100)} out of 100."
         if self.voices.knows_owner:

@@ -320,7 +320,7 @@ async def test_whose_voice_is_this():
     g, app, brain, voice = make_garbis(voices=voices)
     await hear(g, "garbis whose voice is this")
     await idle(g)
-    assert voice.spoken == ["That's you. Match 83 out of 100."]
+    assert voice.spoken == ["That's you, Iven. Match 83 out of 100."]
 
 
 async def test_voice_commands_without_the_model_say_so():
