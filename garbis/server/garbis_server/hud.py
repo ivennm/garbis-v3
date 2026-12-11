@@ -11,6 +11,7 @@ dark see-through track, so the filled length is the value (measured on 19 of my 
 A crop is a thin band through the middle of one bar, from the bar's left end to its right end, so the fill fraction
 is the value. A band where most columns are neither a bar colour nor the dark track isn't a bar (menus, the map, a
 loading screen): no reading. Heals, ammo and the storm aren't read yet (None: no callouts for them).
+One more crop isn't a bar: the big banner at the top (banner(), "INFINITE INVASION" -> "Oh no, the Infinites").
 """
 import io
 from typing import Optional
@@ -30,6 +31,7 @@ BOXES = [
     _box("shield", 49, 716, 304, 723),
     _box("health", 49, 740, 304, 751),
     _box("mate1", 49, 666, 207, 673),     # duos: the one teammate; squads add rows above (not measured yet)
+    _box("banner", 820, 135, 1120, 210),  # the middle of the big top-centre banner ("INFINITE INVASION")
 ]
 
 
@@ -81,6 +83,23 @@ def read_bar(png: bytes, strict: bool = True, fill: tuple = _FILL) -> Optional[t
     return round(100 * end / w), colour
 
 
+def banner(png: bytes) -> Optional[str]:
+    """ "infinites" for the INFINITE INVASION banner (2026-12-10, one screenshot: 19:51:39): white letters on a deep
+    indigo tint, with a pink and blue infinity ring around it. In that crop 45% indigo and 39% white; in my other
+    18 screenshots at most 10% white (the lobby, with no indigo at all) and a night sky is all indigo, no white."""
+    from PIL import Image
+    img = Image.open(io.BytesIO(png)).convert("RGB").reduce(2)
+    raw = img.tobytes()
+    px = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
+    if not px:
+        return None
+    indigo = sum(1 for r, g, b in px if b >= 90 and r < 90 and g < 80 and b > 1.6 * max(r, g))
+    white = sum(1 for r, g, b in px if r > 215 and g > 190 and b > 225)
+    if indigo >= config.HUD_BANNER_INDIGO * len(px) and white >= config.HUD_BANNER_WHITE * len(px):
+        return "infinites"
+    return None
+
+
 def read(crops: dict[str, bytes]) -> Optional[Hud]:
     """A Hud from the app's crops, or None when my health bar isn't on screen."""
     health = read_bar(crops["health"]) if "health" in crops else None
@@ -100,4 +119,6 @@ def read(crops: dict[str, bytes]) -> Optional[Hud]:
         mate = read_bar(png)
         if mate is not None and mate[1] in ("green", "red"):
             hud.teammates[config.HUD_MATE_NAMES.get(box_id, "")] = (mate[0], mate[1] == "red")
+    if "banner" in crops:
+        hud.banner = banner(crops["banner"])
     return hud

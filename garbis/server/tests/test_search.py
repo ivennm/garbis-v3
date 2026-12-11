@@ -24,6 +24,8 @@ from test_conversation import hear, idle, until
     ("garbis what's the capital of france", False),
     ("garbis look at my screen", False),                # "look at" is the screen, not "look up"
     ("garbis this is the latestest thing", False),      # word boundaries
+    ("hey garbis, any recent updates on the drama?", True),     # 2026-12-10: he made up a whole story
+    ("garbis any updates", True),
 ])
 def test_wants_search(text, expected):
     assert search.wants_search(text) is expected
@@ -218,6 +220,25 @@ async def test_guest_without_search_phrase_answers_normally():
 ])
 def test_needs_context(query, want):
     assert search.needs_context(query) is want
+
+
+@pytest.mark.parametrize("query, want", [
+    ("any recent updates on the drama", True), ("what's controversial about him", True),
+    ("who won the super bowl", False), ("theater times", False),
+])
+def test_is_vague(query, want):
+    assert search.is_vague(query) is want
+
+
+async def test_updates_on_the_drama_search_for_what_we_were_talking_about():
+    # 2026-12-10 logs: no search at all, and a made-up story; "drama" may stay in the rewrite
+    searcher = FakeSearcher()
+    brain = FakeBrain(replies=["Okay."])
+    brain.rewrite_answer = "Ethan Klein drama latest updates"
+    g, *_ = make_garbis(brain, searcher=searcher)
+    await hear(g, "hey garbis, any recent updates on the drama?")
+    await idle(g)
+    assert searcher.queries == ["Ethan Klein drama latest updates"]
 
 
 async def test_a_search_about_him_uses_who_we_were_talking_about():

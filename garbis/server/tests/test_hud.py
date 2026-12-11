@@ -87,3 +87,28 @@ async def test_no_callouts_while_spectating():
     await w.on_hud(Hud(health=10, shield=0))
     await asyncio.sleep(0.05)
     assert voice.spoken == []
+
+
+def banner_crop(indigo=0.45, white=0.4, size=(300, 75)):
+    """The INFINITE INVASION banner's colours (measured on the 2026-12-10 19:51:39 screenshot) in stripes."""
+    w, h = size
+    img = Image.new("RGB", size, (90, 130, 60))                 # grass behind it
+    a, b = round(w * indigo), round(w * (indigo + white))
+    img.paste((40, 30, 125), (0, 0, a, h))                       # the indigo tint
+    img.paste((250, 235, 255), (a, 0, b, h))                     # the white-pink letters
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def test_infinite_invasion_banner():
+    assert hud.banner(banner_crop()) == "infinites"
+    assert hud.banner(banner_crop(indigo=1.0, white=0.0)) is None     # a night sky
+    assert hud.banner(banner_crop(indigo=0.0, white=0.4)) is None     # white clouds / the lobby
+    assert hud.banner(bar(100, GREEN)) is None
+
+
+def test_banner_comes_with_the_hud_read():
+    crops = {"health": bar(100, GREEN, tip=True), "banner": banner_crop()}
+    assert hud.read(crops).banner == "infinites"
+    assert hud.read({"health": bar(100, GREEN, tip=True)}).banner is None

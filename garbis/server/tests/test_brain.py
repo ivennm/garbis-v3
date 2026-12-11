@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from garbis_server import config
-from garbis_server.brain import Brain
+from garbis_server.brain import Brain, looping
 from garbis_server.memory import Memory
 
 
@@ -220,3 +220,34 @@ def test_vision_refresh_can_be_off(monkeypatch):
     b = brain(FakeOllama(), mode="high")
     b.images_seen = 1000
     assert not b.vision_due()
+
+
+@pytest.mark.parametrize("sentence, want", [
+    ("Sir, sir, sir, sir,", True),
+    ("sir, sir, sir, sir, sir, sir, sir, sir, sir, sir,", True),
+    ("No, no, no, that's not it.", False),
+    ("Sir, let's watch it first!", False),
+    ("No no.", False),
+])
+def test_looping(sentence, want):
+    # 2026-12-10: the vision model said "sir," 35 times in a row
+    assert looping(sentence) is want
+
+
+def test_a_looping_answer_is_cut_off():
+    class Loops(FakeOllama):
+        async def chat(self, model, messages, stream=False, **kw):
+            self._load(model)
+
+            async def parts():
+                yield {"message": {"content": "One sec. "}}
+                for _ in range(35):
+                    yield {"message": {"content": "sir, "}}
+            return parts()
+
+    async def run():
+        b = brain(Loops(), mode="high")
+        return [s async for s in b.stream_sentences("should we keep watching", "mic", image=b"jpg")]
+
+    said = asyncio.run(run())
+    assert said == ["One sec."]

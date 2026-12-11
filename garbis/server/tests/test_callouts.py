@@ -204,3 +204,24 @@ def test_hud_frame_matches_the_app():
     from garbis_server import protocol
     frame = bytes([0x04, 1, 2, 104, 112, 6, 0, 0, 0, 0x89, 0x50, 0x4E, 0x47, 1, 2])
     assert protocol.parse_hud(frame) == {"hp": bytes([0x89, 0x50, 0x4E, 0x47, 1, 2])}
+
+
+def test_infinite_invasion_banner_said_once_per_invasion():
+    # 2026-12-10: "when the infinites arrive, have garbis say 'oh no the infinites that we hate'"
+    c = Callouts()
+    events = read(c, 0, health=100, banner="infinites")
+    assert keys(events) == [("infinites", 1)]
+    for e in events:
+        c.mark_said(e)
+    assert read(c, 0.75, health=100, banner="infinites") == []          # still up a few reads: once
+    assert read(c, 5, health=100) == []
+    assert read(c, 30, health=100, banner="infinites") == []            # back within a minute: same invasion
+    read(c, 100, health=100)                                            # gone over a minute
+    assert keys(read(c, 101, health=100, banner="infinites")) == [("infinites", 1)]
+
+
+def test_infinites_lines_keep_the_one_asked_for():
+    for mode in ("low", "high"):
+        options = config.CALLOUT_LINES[("infinites", 1)][mode]
+        assert options[0] == "Oh no, the Infinites that we hate." and len(options) > 1
+        assert line_for(Event("infinites", 1, 0.0), mode) in options

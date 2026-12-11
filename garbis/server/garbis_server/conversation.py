@@ -453,6 +453,8 @@ class Garbis:
 
     def on_hud(self, crops: dict[str, bytes]):
         """HUD crops from the app (phase 5): read them into a Hud and hand it to the watcher's callouts."""
+        if not self.hud_crops:                         # 2026-12-11: app 0.1.6 never sent any, and nothing said so
+            log.info("hud: crops arriving (%s)", ", ".join(sorted(crops)))
         self.hud_crops, self.hud_at = crops, time.monotonic()
         if self.hud_reader is None or self.on_hud_read is None:
             return
@@ -502,6 +504,7 @@ class Garbis:
         self.mic_speaking = False
         self.followup_until = 0.0
         self.last_look = ""
+        self.hud_crops = {}                            # logs "crops arriving" again for the new app
         if conn is not None:
             self.ui.set_state("idle", force=True)      # the new app has no state yet
             self._post_mode()
@@ -1437,7 +1440,7 @@ class Garbis:
         """(the turn's context with the results, ""), or ("", the line to say instead: failed / nothing found)."""
         if not query:
             query = search.search_query(text)
-            if search.needs_context(query):
+            if search.is_vague(query):
                 try:
                     better = await self.brain.search_rewrite(text)
                 except asyncio.CancelledError:

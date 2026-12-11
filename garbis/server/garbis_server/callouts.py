@@ -11,6 +11,7 @@ The HUD reader (phase 3: pixel colours + OCR on small crops of the Fortnite HUD)
     no_heals     low (1) / critical (2) with no heals left    useful (but it outranks "health")
     ammo         low (1) / empty (2)                          useful
     mate:NAME    teammate low (1) / knocked (2)               useful
+    infinites    the INFINITE INVASION banner                 just for fun ("oh no, the Infinites that we hate")
 
 Severity keeps them from spamming: the same event at the same level is said once; a HIGHER level is always said,
 even seconds later; it resets when the situation does (healed back up, left the storm). `best()` merges a burst
@@ -35,6 +36,7 @@ class Hud:
     outside_zone: Optional[bool] = None    # outside the next safe zone
     in_storm: Optional[bool] = None        # standing in the storm now
     knocked: bool = False                  # I'm knocked: the health bar is knock health, no low-health callouts
+    banner: Optional[str] = None           # a big top-centre banner on screen (hud.banner): "infinites"
     teammates: dict[str, tuple[Optional[int], bool]] = field(default_factory=dict)   # name -> (health, knocked)
     t: float = field(default_factory=time.monotonic)
 
@@ -64,6 +66,7 @@ class Callouts:
         self.prev: Optional[Hud] = None
         self.totals: list[tuple[float, int]] = []   # (t, health + shield) for the damage window
         self.last_big_damage = -1e9
+        self.banner_at: dict[str, float] = {}       # banner -> when it was last on screen
 
     def reset(self):
         """Back in the lobby / a new match: everything can be said again."""
@@ -118,6 +121,14 @@ class Callouts:
                 found["ammo"] = 1
             elif hud.ammo >= 2 * c.CALLOUT_LOW_AMMO:
                 resets.add("ammo")
+
+        # a banner stays up a few seconds (several reads): said once, again only after it's been gone a while
+        if hud.banner:
+            found[hud.banner] = 1
+            self.banner_at[hud.banner] = hud.t
+        for name, seen in self.banner_at.items():
+            if name != hud.banner and hud.t - seen > c.CALLOUT_BANNER_RESET_S:
+                resets.add(name)
 
         for name, (hp, knocked) in hud.teammates.items():
             key = f"mate:{name}"

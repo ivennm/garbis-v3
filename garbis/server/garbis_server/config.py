@@ -561,17 +561,22 @@ VISION_MODEL = os.getenv("GARBIS_VISION_MODEL", "qwen3.5:2b")
 # its Ollama runner on the 3060 crashed every ~15 min of constant watch (17:56, 18:10, 18:25; ~60-90 looks each).
 # A guess at a leak until the Ollama log says otherwise; set 0 if the log shows another cause.
 VISION_REFRESH_EVERY = 40
-VISION_OPTIONS = {"num_ctx": 4096, "temperature": 0.5, "num_predict": 70, "num_gpu": OLLAMA_NUM_GPU}
+# repeat_penalty (2026-12-10): asked "should we keep watching this drama?", the vision model said "sir, sir, sir, ..."
+# until num_predict ran out (35 times). brain.looping() also cuts a sentence like that off.
+VISION_OPTIONS = {"num_ctx": 4096, "temperature": 0.5, "num_predict": 70, "repeat_penalty": 1.15,
+                  "num_gpu": OLLAMA_NUM_GPU}
 # Its own short prompt and no memory: with the full personality + memory it rambled, parroted, and once said
 # "I can't see the screen, but I know what it says". This version: 0 contradictions in testing (2026-11-20).
 VISION_SYSTEM = ("You are Garbis, a cute little robot assistant. The attached image is a live screenshot of Supreme "
                  "Master Leader Sama's screen, so you CAN see it. Answer their question about it in one short spoken "
                  "sentence. Be playful (a beep now and then is fine), but only mention things that are "
-                 "actually on the screen.")
+                 "actually on the screen. Never offer to search or do anything else.")
 VISION_SYSTEM_LOCKED = ("You are Garbis, a capable robot assistant. The attached image is a live screenshot of your "
                         "owner's screen, so you CAN see it. Call him 'sir'. Answer his question about it in one short "
                         "spoken sentence. Calm and focused, no robot sounds, and only mention things "
-                        "that are actually on the screen.")
+                        "that are actually on the screen. Never offer to search or do anything else.")
+# "...would you like me to search for more information?" "yes please." -> "I found a video: Harley is a person"
+# (2026-12-10): the talking model answered the yes and made up a search it never did.
 VISION_SYSTEMS = {"low": VISION_SYSTEM, "high": VISION_SYSTEM_LOCKED}
 # What Garbis says while he looks (2026-11-20): the vision model takes ~4-7 s (screenshot + model swap), so he
 # says an opener right away, and a "bridge" if the answer still isn't there LOOK_BRIDGE_AFTER_S later.
@@ -661,6 +666,9 @@ SEARCH_PHRASES = (                 # on word boundaries; a match searches right 
     "look up", "look it up", "look that up", "search", "google", "on the internet", "online",
     "weather", "forecast", "score", "news", "headlines", "price of", "how much is", "how much does",
     "stock price", "who won", "did they win", "latest", "release date", "come out", "comes out", "came out",
+    # 2026-12-10: "hey garbis, any recent updates on the drama?" got no search and he made up a whole story
+    # (a deleted post, a quoted denial, falling views). Asking what's new can't be answered from memory.
+    "update", "updates", "recent", "recently", "anything new", "what's new",
 )
 # 2026-12-10: "why is ethan klein controversial" -> "cheating on his wife, Hila, which led to him being fired from his
 # show": a result said "cheating controversy"; the name and the firing were made up. On stream that's a real risk.
@@ -775,9 +783,15 @@ HEARD_SEARCH_CONTEXT = (
 # controversial about him" (and answered about Macklemore). A query with he/him/that... is rewritten from our chat.
 SEARCH_REWRITE_WORDS = ("he", "him", "his", "she", "her", "hers", "they", "them", "their", "it", "its", "that",
                         "this", "those", "these", "there")
+# Asked mid-conversation these name no one either: "any recent updates on the drama?" searched "recent updates
+# on the drama" (2026-12-10). They start the rewrite, but unlike the words above they may stay in the query it
+# writes ("ethan klein drama updates").
+SEARCH_VAGUE_WORDS = ("drama", "situation", "story", "controversy", "scandal", "case", "thing", "whole", "update",
+                      "updates", "news", "anything", "everything")
 SEARCH_REWRITE_PROMPT = (
     "[My question: {question}]\n[Write the web search query for it, 3 to 8 words, nothing else, no quotes. Replace "
-    "he, she, him, her, they, it, that and the like with who or what they mean from our conversation.]"
+    "he, she, him, her, they, it, that and the like, and vague words like \"the drama\" or \"the situation\", with "
+    "who or what they mean from our conversation.]"
 )
 HEARD_QUERY_PROMPT = (
     "[Here's what was said around me just now, oldest first:]\n{heard}\n[My question: {question}]\n"
@@ -942,6 +956,8 @@ MATE_FALLBACK = "Teammate"          # a teammate callout when he can't tell who:
 HUD_MATE_NAMES: dict[str, str] = {}   # "mate1" -> a name; empty: the one friend on my call, else "your teammate"
 SCREENSHOT_SAVED_LINES = {"low": "Snap! Saved, beep.", "high": "Saved."}   # "garbis, save a screenshot"
 HUD_EVERY_MS = 750
+HUD_BANNER_INDIGO = 0.2            # hud.banner: shares of the banner crop for INFINITE INVASION (measured 0.45 / 0.39)
+HUD_BANNER_WHITE = 0.2
 # Danger callouts (2026-12-10, phase 5, callouts.py): HUD events -> pre-written lines, no LLM. The HUD reader
 # (phase 3) still needs real Fortnite screenshots; these thresholds are first guesses to tune in a real match.
 CALLOUT_BIG_DAMAGE = 50            # health + shield lost within the window = "taking damage"
@@ -953,13 +969,14 @@ CALLOUT_HEALTH_RESET = 50          # healed back to this: low / no heals can be 
 CALLOUT_SHIELD_RESET = 25
 CALLOUT_STORM_S = 30               # storm closing in this many seconds while outside the zone
 CALLOUT_LOW_AMMO = 10
+CALLOUT_BANNER_RESET_S = 60.0      # a banner gone this long can be called out again (the next invasion)
 CALLOUT_STALE_S = 1.0              # a callout that couldn't start within this is dropped (old news)
 CALLOUT_WAIT_S = 1.0               # waits at most this long for me / him to stop talking
 # Which one wins a burst: my own danger first, then useful, then teammates (BIG_UPDATE_PLAN.md §2.3, §4).
 CALLOUT_RANK = {
     ("no_heals", 2): 100, ("health", 2): 95, ("storm", 2): 90, ("no_heals", 1): 85, ("health", 1): 80,
     ("damage", 1): 75, ("shield", 1): 70, ("storm", 1): 65, ("mate", 2): 60, ("mate", 1): 50,
-    ("ammo", 2): 40, ("ammo", 1): 30,
+    ("ammo", 2): 40, ("ammo", 1): 30, ("infinites", 1): 20,
 }
 CALLOUT_LINES = {                  # regular = beep boop, locked in = calm butler; {name} = a teammate
     ("damage", 1): {"low": ["Taking damage, get cover!", "You're getting hit, beep, find cover!"],
@@ -985,6 +1002,17 @@ CALLOUT_LINES = {                  # regular = beep boop, locked in = calm butle
                   "high": ["{name}, you're low. Back off.", "{name} is low."]},
     ("mate", 2): {"low": ["{name} is knocked, go get them!", "{name} got knocked!"],
                   "high": ["{name} is knocked. Go get them.", "{name}'s down."]},
+    # 2026-12-10 (the INFINITE INVASION banner, hud.banner): the first line in each mode was asked for word for word
+    ("infinites", 1): {"low": ["Oh no, the Infinites that we hate.",
+                               "Ugh, the Infinites are here. Beep, I hate these guys.",
+                               "Not the Infinites again! Boo!",
+                               "Infinites incoming, my least favorite thing, boop.",
+                               "Oh great, the Infinites. Everybody's favorite. Not."],
+                       "high": ["Oh no, the Infinites that we hate.",
+                                "The Infinites have arrived, sir. Our least favorite guests.",
+                                "Infinites inbound. I was hoping we'd seen the last of them.",
+                                "Here come the Infinites. Deep breaths, sir.",
+                                "The Infinites are back, sir. Ugh."]},
 }
 WATCH_QUIET_PHRASES = ("shh", "shhh", "shush", "sh", "quiet down", "stay quiet", "keep quiet", "no comments",
                        "stop commenting", "stop the comments", "zip it")

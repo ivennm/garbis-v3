@@ -356,8 +356,14 @@ class Brain:
         try:
             async for part in stream:
                 for sentence in splitter.push(brackets.push(part["message"]["content"] or "")):
+                    if looping(sentence):
+                        log.warning("brain: %s got stuck repeating itself, cut off: %r", model, sentence[:80])
+                        return
                     yield sentence
             for sentence in splitter.flush():
+                if looping(sentence):
+                    log.warning("brain: %s got stuck repeating itself, cut off: %r", model, sentence[:80])
+                    return
                 yield sentence
         finally:
             # closed early (conversation.capped hit the sentence limit): close the HTTP stream now so Ollama
@@ -373,6 +379,15 @@ class Brain:
     def remember(self, text: str, source: str, said: str) -> bool:
         """Returns True if old memory was dropped (caller re-primes when idle)."""
         return self.memory.add(tag(text, source), said)
+
+
+def looping(sentence: str) -> bool:
+    """ "sir, sir, sir, sir," (the vision model, 2026-12-10): one word making up most of a piece of 4+ words.
+    Real sentences never do ("no, no, no, that's not it" is 3 of 6)."""
+    words = re.findall(r"[a-z']+", sentence.lower())
+    if len(words) < 4:
+        return False
+    return max(words.count(w) for w in set(words)) / len(words) > 0.6
 
 
 def _full_name(model: str) -> str:

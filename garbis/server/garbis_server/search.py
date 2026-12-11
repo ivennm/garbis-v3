@@ -70,6 +70,12 @@ def needs_context(query: str) -> bool:
     return any(w in config.SEARCH_REWRITE_WORDS for w in re.findall(r"[a-z']+", query.lower()))
 
 
+def is_vague(query: str) -> bool:
+    """ "any recent updates on the drama" (config.SEARCH_VAGUE_WORDS): worth a rewrite from the conversation too.
+    The rewrite is only checked with needs_context, so "ethan klein drama updates" is kept."""
+    return needs_context(query) or any(w in config.SEARCH_VAGUE_WORDS for w in re.findall(r"[a-z']+", query.lower()))
+
+
 def _clean(s: str) -> str:
     s = re.sub(r"<[^>]+>", "", s or "")
     s = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "", s)
