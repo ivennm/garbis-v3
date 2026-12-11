@@ -95,6 +95,8 @@ class FakeBrain:
         self.heard_flags: list[bool] = []             # heard= passed to each decide() call
         self.heard_queries: list[tuple[str, str]] = []
         self.heard_query_answer = "is the moon made of cheese"
+        self.rewrites: list[str] = []                 # questions given to search_rewrite
+        self.rewrite_answer = ""
         self.sources: list[str] = []                  # source passed to each stream_sentences call
         self.longterm_answer = ("game", "My favorite game is Fortnite")   # what longterm_fact() writes
         self.longterm_numbers: list[int] = [1]        # what longterm_match() picks
@@ -152,6 +154,11 @@ class FakeBrain:
         self.longterm_asks.append(request)
         await asyncio.sleep(0)
         return list(self.longterm_numbers)
+
+    async def search_rewrite(self, question):
+        self.rewrites.append(question)
+        await asyncio.sleep(0)
+        return self.rewrite_answer
 
     async def heard_query(self, heard, question):
         self.heard_queries.append((heard, question))

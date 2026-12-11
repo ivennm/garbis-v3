@@ -210,3 +210,47 @@ async def test_guest_without_search_phrase_answers_normally():
     await hear(g, "hey garbis tell me a joke", "desktop")
     await idle(g)
     assert app.heard() == [("hey garbis tell me a joke", "reply")] and g.guest_search is None
+
+
+@pytest.mark.parametrize("query, want", [
+    ("what's controversial about him", True), ("is that true", True), ("who won the super bowl", False),
+    ("ethan klein controversy", False), ("theater times", False),
+])
+def test_needs_context(query, want):
+    assert search.needs_context(query) is want
+
+
+async def test_a_search_about_him_uses_who_we_were_talking_about():
+    # 2026-12-10 logs: "what's controversial about him, garbis?" (after asking about Ethan Klein) searched
+    # "what's a controversial about him" and answered about Macklemore
+    searcher = FakeSearcher()
+    brain = FakeBrain(replies=["Okay."])
+    brain.rewrite_answer = "Ethan Klein controversy"
+    g, *_ = make_garbis(brain, searcher=searcher)
+    await hear(g, "hey garbis look up what's controversial about him")
+    await idle(g)
+    assert searcher.queries == ["Ethan Klein controversy"]
+
+
+async def test_a_bad_rewrite_keeps_the_question():
+    searcher = FakeSearcher()
+    brain = FakeBrain(replies=["Okay."])
+    brain.rewrite_answer = "what about him"                 # still vague: not used
+    g, *_ = make_garbis(brain, searcher=searcher)
+    await hear(g, "hey garbis look up what's controversial about him")
+    await idle(g)
+    assert searcher.queries == ["what's controversial about him"]
+
+
+async def test_a_plain_search_is_not_rewritten():
+    searcher = FakeSearcher()
+    brain = FakeBrain(replies=["Okay."])
+    g, *_ = make_garbis(brain, searcher=searcher)
+    await hear(g, "hey garbis who won the super bowl")
+    await idle(g)
+    assert brain.rewrites == []
+
+
+def test_search_answers_about_people_stay_on_the_results():
+    assert config.SEARCH_PEOPLE_RULE in config.SEARCH_CONTEXT
+    assert config.SEARCH_PEOPLE_RULE in config.HEARD_SEARCH_CONTEXT

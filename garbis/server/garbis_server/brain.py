@@ -278,6 +278,17 @@ class Brain:
         lines = [ln.strip() for ln in reply["message"]["content"].splitlines() if ln.strip()]
         return lines[0].strip('"\'“”.').strip() if lines else ""
 
+    async def search_rewrite(self, question: str) -> str:
+        """ "what's controversial about him" -> "Ethan Klein controversy", from our conversation (same prefix)."""
+        prompt = config.SEARCH_REWRITE_PROMPT.replace("{question}", question)
+        messages = self._history() + [{"role": "user", "content": prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=24, temperature=0.0),
+        )
+        lines = [ln.strip() for ln in reply["message"]["content"].splitlines() if ln.strip()]
+        return lines[0].strip('"\'“”.').strip() if lines else ""
+
     async def longterm_fact(self, request: str) -> tuple[str, str]:
         """ "garbis, remember that Christy plays support" -> ("person", "Christy plays support"); ("none", "") if
         there's nothing to keep. Same prefix as a real turn (so "remember that" can mean what we just said)."""

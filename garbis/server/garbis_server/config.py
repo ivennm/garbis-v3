@@ -662,12 +662,20 @@ SEARCH_PHRASES = (                 # on word boundaries; a match searches right 
     "weather", "forecast", "score", "news", "headlines", "price of", "how much is", "how much does",
     "stock price", "who won", "did they win", "latest", "release date", "come out", "comes out", "came out",
 )
+# 2026-12-10: "why is ethan klein controversial" -> "cheating on his wife, Hila, which led to him being fired from his
+# show": a result said "cheating controversy"; the name and the firing were made up. On stream that's a real risk.
+SEARCH_PEOPLE_RULE = ("Use ONLY facts written in the results: anything you remember yourself that isn't written "
+                      "there, leave out, even if you're sure. Never join two results into one story. About a real "
+                      "person, never add an accusation the results don't state, and say the ones they do as "
+                      "reported (\"reportedly\", \"there were claims\").")
 # Wraps the question for that one turn. {date}, {results}, then the question goes at {question}.
 # Kept short on purpose: on the GTX 1650 each extra prompt token costs ~7.5 ms (4 results + long rules = 3 s).
 SEARCH_CONTEXT = (
-    "[Today is {date}. I searched the internet for this. Results:\n{results}]\n{question}\n"
-    "[Answer from those results only, in one or two short spoken sentences. Don't mention the results or the "
-    "search. If they don't answer it, say you couldn't find it. Don't guess and don't make numbers up.]"
+    "[Today is {date}. I searched the internet for this. Results (separate sources, each about its own thing):\n"
+    "{results}]\n{question}\n"
+    "[Answer from those results in one or two short spoken sentences. " + SEARCH_PEOPLE_RULE + " Don't mention the "
+    "results or the search. If they don't answer it, say you couldn't find it. Don't guess and don't make numbers "
+    "up.]"
 )
 SEARCH_LINES = {                   # said while the search runs
     "low": (
@@ -760,7 +768,16 @@ HEARD_SEARCH_CONTEXT = (
     "[Today is {date}. Here's what was said around me just now, oldest first (other people, not to you; words "
     "may be misheard):]\n{heard}\n[I searched the internet for: {query}. Results:\n{results}]\n{question}\n"
     "[Answer from those results only, in one or two short spoken sentences: say whether what was said is right. "
-    "Don't mention the search. If the results don't settle it, say so. Don't guess and don't make numbers up.]"
+    "Don't mention the search. If the results don't settle it, say so. Don't guess and don't make numbers up. "
+    + SEARCH_PEOPLE_RULE + "]"
+)
+# 2026-12-10: "what's controversial about him, garbis?" right after asking about Ethan Klein searched "what's a
+# controversial about him" (and answered about Macklemore). A query with he/him/that... is rewritten from our chat.
+SEARCH_REWRITE_WORDS = ("he", "him", "his", "she", "her", "hers", "they", "them", "their", "it", "its", "that",
+                        "this", "those", "these", "there")
+SEARCH_REWRITE_PROMPT = (
+    "[My question: {question}]\n[Write the web search query for it, 3 to 8 words, nothing else, no quotes. Replace "
+    "he, she, him, her, they, it, that and the like with who or what they mean from our conversation.]"
 )
 HEARD_QUERY_PROMPT = (
     "[Here's what was said around me just now, oldest first:]\n{heard}\n[My question: {question}]\n"

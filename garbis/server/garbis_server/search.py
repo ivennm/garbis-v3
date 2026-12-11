@@ -65,6 +65,11 @@ def search_query(text: str, today: datetime.date | None = None) -> str:
     return re.sub(r"(?i)\blast year\b", str(year - 1), query)
 
 
+def needs_context(query: str) -> bool:
+    """ "what's controversial about him" means nothing to a search engine on its own (config.SEARCH_REWRITE_WORDS)."""
+    return any(w in config.SEARCH_REWRITE_WORDS for w in re.findall(r"[a-z']+", query.lower()))
+
+
 def _clean(s: str) -> str:
     s = re.sub(r"<[^>]+>", "", s or "")
     s = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "", s)

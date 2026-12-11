@@ -1435,7 +1435,19 @@ class Garbis:
     async def _search_context(self, text: str, query: str = "",
                               template: str = config.SEARCH_CONTEXT) -> tuple[str, str]:
         """(the turn's context with the results, ""), or ("", the line to say instead: failed / nothing found)."""
-        query = query or search.search_query(text)
+        if not query:
+            query = search.search_query(text)
+            if search.needs_context(query):
+                try:
+                    better = await self.brain.search_rewrite(text)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    log.warning("couldn't rewrite the search query (%s)", e)
+                    better = ""
+                if better and not search.needs_context(better):
+                    log.info("Garbis: search %r -> %r", query, better)
+                    query = better
         try:
             results = await self.searcher.search(query)
         except asyncio.CancelledError:
