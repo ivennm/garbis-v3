@@ -85,7 +85,8 @@ def _words(text: str) -> list[str]:
 def ends_conversation(text: str) -> bool:
     """ "thanks" / "nothing" / "that's all, garbis": the conversation is over, no reply needed."""
     phrase = " ".join(_words(text))
-    phrase = re.sub(r"^(?:okay|ok|alright|nah|no|oh|well)\s+", "", phrase)
+    # "wow, thank you garbis" after a callout was routed to a screen look (2026-12-10)
+    phrase = re.sub(r"^(?:(?:okay|ok|alright|nah|no|oh|well|wow|yeah|aw|ah|great|cool|haha|nice)\s+)+", "", phrase)
     return phrase in config.CONVO_END_PHRASES or phrase.replace("'", "") in config.CONVO_END_PHRASES
 
 
@@ -192,17 +193,65 @@ def clean_title(raw: str, exact: bool = False) -> str:
     return t if re.search(r"[a-zA-Z0-9]", t) else ""
 
 
+def pointed_word(text: str) -> Optional[str]:
+    """The word after a "this" / "these" that points at a thing ("is this skin rare" -> "skin"; "who made this" ->
+    ""), or None when nothing is pointed at ("this song", "this week", "this is so fun", "this can't suck")."""
+    words = re.findall(r"[a-z']+", text.lower().replace("’", "'"))
+    for i, w in enumerate(words):
+        if w in ("this", "these"):
+            nxt = words[i + 1] if i + 1 < len(words) else ""
+            if nxt not in config.NOT_ON_SCREEN_AFTER_THIS and nxt != config.WAKE_WORD:
+                return nxt
+    return None
+
+
 def points_at_something(text: str) -> bool:
     """ "this" / "these" pointing at a thing ("is this skin rare", "who made this", "how do I fix this code"):
     almost always something on the screen. Not "this song" (audio), "this week" (time) or "this is so fun".
     v3 (2026-11-22): beat the LLM check on new phrases, 16/16 vs 8-9/16, and costs nothing."""
-    words = re.findall(r"[a-z']+", text.lower())
-    for i, w in enumerate(words):
-        if w in ("this", "these"):
-            nxt = words[i + 1] if i + 1 < len(words) else ""
-            if nxt not in config.NOT_ON_SCREEN_AFTER_THIS:
-                return True
-    return False
+    return pointed_word(text) is not None
+
+
+def screen_phrase(text: str) -> bool:
+    t = " " + " ".join(re.findall(r"[a-z']+", text.lower())) + " "
+    return any(f" {p} " in t or f" {p}s " in t for p in config.SCREEN_PHRASES)
+
+
+# "what are you talking about?" right after a callout (2026-12-10, three times): a question about what HE said, not
+# about the screen. Callouts aren't in memory, so the talking model gets the line (and what he saw) as context.
+_WHAT_HE_MEANT = re.compile(
+    r"\bwhat(?: are| r)? you (?:talking|yapping|going|saying|on)(?: on)? about\b|\bwhat are you saying\b|"
+    r"\bwhat do you mean\b|\bwhat did you (?:just )?say\b|\bsay that again\b|\bcome again\b|"
+    r"\bwhat (?:was|is) that supposed to mean\b")     # not "what was that?": after a bang in the game it's the screen
+
+
+def asks_what_he_meant(text: str) -> bool:
+    return bool(_WHAT_HE_MEANT.search(" ".join(_words(text))))
+
+
+# A question about HIM ("garbis do you wake up?", "are you watching?", "what are you doing?"): never a look, even
+# while I play. "can you see / spot / read...", "do you think...", "are you sure?" (after a look) still can be, and
+# so can one that points at a thing ("do you like this skin?").
+_ABOUT_HIM = re.compile(
+    r"\b(?:do|are|did|have|were|will|would|can|could) you (?!see|spot|find|read|tell|check|help|look|count|know "
+    r"(?:where|what|which|who|how)|think|recognize|recognise|sure)[a-z']+")
+# What a look is for: asking something, or wanting his eyes. A statement with neither ("rage-reading garbis is
+# impossible", "now you go, garbis", "the storm is not shrinking", a story about a jump pad) is ANSWER.
+_ASKS = re.compile(r"\b(?:what|what's|whats|which|where|who|who's|whos|how|why|should|any|is it|is that|is there|"
+                   r"is this|are these|are there|are they|is he|is she)\b")
+_WANTS_EYES = re.compile(r"\b(?:help|look|check|see|watch(?! out)|read|show|find|spot|count|rate|tell me)\b")
+
+
+def about_him(text: str) -> bool:
+    return bool(_ABOUT_HIM.search(" ".join(_words(text))))
+
+
+def look_fits(text: str) -> bool:
+    """Can "let him decide"'s LOOK be right for this? (2026-12-10: 9 of its looks were small talk or stories.)"""
+    t = " ".join(_words(text))
+    if (about_him(text) and not points_at_something(text)) or asks_what_he_meant(text) or just_reacting(text):
+        return False
+    return text.rstrip(" \"')”’").endswith("?") or bool(_ASKS.search(t)) or bool(_WANTS_EYES.search(t))
 
 
 def has_question(text: str) -> bool:
@@ -213,19 +262,31 @@ def has_question(text: str) -> bool:
 
 
 def wants_screen(text: str) -> bool:
-    """Is this a question about what's on the screen? (SCREEN_PHRASES on word boundaries, or "this" + a thing)"""
-    t = " " + " ".join(re.findall(r"[a-z']+", text.lower())) + " "
-    return any(f" {p} " in t or f" {p}s " in t for p in config.SCREEN_PHRASES) or points_at_something(text)
+    """Is this a question about what's on the screen? (SCREEN_PHRASES on word boundaries, or "this" + a thing in a
+    question or ask: "but this version of garbis is like not even a year old" is a remark, 2026-12-10)"""
+    return screen_phrase(text) or (points_at_something(text) and look_fits(text))
 
 
 _ASKS_WORDS = re.compile(r"\b(where|which|row|column|left|right|top|bottom|corner|color|colour|how many|"
                          r"what|who|is it|is that|are you sure)\b")
 
 
+_JUST_REACTING = {"seriously", "really", "for real", "no way", "what", "huh", "wait what", "are you serious",
+                  "you serious", "oh really", "oh", "wow", "bruh", "bro"}
+
+
+def just_reacting(text: str) -> bool:
+    """ "seriously?" / "really?" / "wait what?": a reaction, never a look (2026-12-10)."""
+    return " ".join(w for w in _words(text) if w != config.WAKE_WORD) in _JUST_REACTING
+
+
 def asks_about_look(text: str) -> bool:
     """A question right after a look ("give me the row and column, where is it?", "is that true?"). 2026-12-09:
-    those went to the talking model, which can't see the screen, and it made up "row 4, column 7"."""
+    those went to the talking model, which can't see the screen, and it made up "row 4, column 7".
+    Not "seriously?" (a reaction), "what are you talking about?" or a question about him (2026-12-10)."""
     t = text.lower().strip()
+    if just_reacting(text) or (about_him(text) and not points_at_something(text)) or asks_what_he_meant(text):
+        return False
     return t.rstrip(" \"')”’").endswith("?") or bool(_ASKS_WORDS.search(t))
 
 
@@ -253,6 +314,7 @@ class Turn:
         self.check_for_me = False     # ...and it gets brain.for_me() first: was it said to him? (FOLLOWUP_CHECK)
         self.limit = 0                # most sentences to speak (0: the usual rules); constant watch comments: 2
         self.avoid: list[str] = []    # constant watch: his recent comments; a sentence sharing 3 words is dropped
+        self.about = ""               # constant watch: what he saw on screen when he said it
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
         self.started_at = time.monotonic()
@@ -308,6 +370,9 @@ class Garbis:
         self.last_long = False                         # his last reply was a story / long answer
         self.last_look = ""                            # what his last reply looked at the screen for ("" = not a look)
         self.last_said = ""                            # his last reply, for the follow-up check (brain.for_me)
+        # what he said last, of anything (callouts too): (text, monotonic, in memory?, what he saw) for "what are you
+        # talking about?"
+        self.last_spoken: tuple[str, float, bool, str] = ("", 0.0, True, "")
         self.queued: Optional[tuple] = None            # a question to him while he talked: (text, t_heard, who)
         self.followup_chain = 0                        # replies in a row to things said without "garbis"
         self._last_sir_turn = -100                     # locked in: the last turn that kept a "sir" (SIR_EVERY_TURNS)
@@ -902,15 +967,23 @@ class Garbis:
         long = wants_long(text) or (talking and self.last_long and not optional)
         # a passing mention ("garbis clipped that", "look at garbis go") still gets the butt-in check first:
         # the logs had lots of looks nobody asked for, each one cut off with "garbis stop"
-        if wants_heard(text):
+        said, said_at, remembered, about = self.last_spoken
+        talked = wants_screen(text) and self._talked_about(text)     # "this drama" we just talked about: no look
+        if asks_what_he_meant(text) and said and time.monotonic() - said_at <= config.WHAT_HE_MEANT_S:
+            # "what are you talking about?": about what he just said, never a look (2026-12-10, after callouts)
+            self._heard("mic", text, label, who)
+            context = "" if remembered else config.WHAT_HE_MEANT_CONTEXT.format(
+                said=said, about=config.WHAT_HE_MEANT_ABOUT.format(scene=about) if about else "")
+            self._start_turn(text, "mic", t_heard, t_stt, optional=optional, context=context, who=who)
+        elif wants_heard(text):
             self._heard_turn(text, t_heard, t_stt, optional, who)
         elif self._can_search() and search.wants_search(text):
             self._heard("mic", text, "search", who)
             self._start_turn(text, "mic", t_heard, t_stt, search=True, optional=optional, who=who)
-        elif wants_screen(text):
+        elif wants_screen(text) and not talked:
             self._heard("mic", text, "look", who)
             self._start_turn(text, "mic", t_heard, t_stt, vision=True, optional=optional, who=who)
-        elif talking and not optional and self.last_look and asks_about_look(text):
+        elif talking and not optional and self.last_look and asks_about_look(text) and not talked:
             # he just looked; a question about it needs a fresh look (with the earlier question, since the vision
             # model has no memory: "where is it?" alone doesn't say what "it" is)
             self._heard("mic", text, "look", who)
@@ -919,12 +992,26 @@ class Garbis:
         elif talking and not optional:
             self._heard("mic", text, label, who)
             self._start_turn(text, "mic", t_heard, t_stt, who=who).long = long
-        elif config.ROUTE_ENABLED and self.brain.spec.get("route") and has_question(text):
+        elif config.ROUTE_ENABLED and self.brain.spec.get("route") and has_question(text) and not talked:
             turn = self._start_turn(text, "mic", t_heard, t_stt, optional=optional, who=who)
             turn.route, turn.heard_label, turn.long = True, label, long    # _heard() once the route is known
         else:
             self._heard("mic", text, label, who)
             self._start_turn(text, "mic", t_heard, t_stt, optional=optional, who=who).long = long
+
+    def _talked_about(self, text: str) -> bool:
+        """ "what's your opinion on this drama?" right after we talked about the drama (2026-12-10): "this" points at
+        our conversation, not the screen. Only for a bare "this <word>"; SCREEN_PHRASES ("this boss") still look."""
+        if screen_phrase(text):
+            return False
+        word = pointed_word(text)
+        if not word or len(word) < 3:
+            return False
+        # only my own words, and not my screen questions: after a look said "skin", "is this skin rare?" still looks
+        recent = getattr(getattr(self.brain, "memory", None), "messages", [])[-config.TALKED_ABOUT_MESSAGES:]
+        mine = [str(m.get("content", "")) for m in recent if m.get("role") == "user"]
+        said = " ".join(m for m in mine if not wants_screen(m)).lower()
+        return re.search(rf"\b{re.escape(word)}", said) is not None
 
     def _heard_turn(self, text: str, t_heard: float, t_stt: float, optional: bool, who):
         """ "garbis, are you hearing this?" / "is she right?" / "look up if he's right": answered from what was
@@ -956,6 +1043,9 @@ class Garbis:
             log.warning("routing check failed (%s); answering normally", e)
             choice = "ANSWER"
         if choice == "SEARCH" and not self._can_search():
+            choice = "ANSWER"
+        if choice == "LOOK" and not look_fits(turn.text):
+            log.info("Garbis: routed -> LOOK, but it's not a question about the screen; answering")
             choice = "ANSWER"
         log.info("Garbis: routed -> %s", choice)
         if choice == "LOOK":
@@ -1138,12 +1228,13 @@ class Garbis:
         turn = self._start_turn(prompt, "mic", event=True)
         await asyncio.wait([turn.task])
 
-    async def watch_comment(self, prompt: str):
+    async def watch_comment(self, prompt: str, scene: str = ""):
         """Constant watch (watch.py): one short line about the game. Like a thank-you: not remembered, no follow-up
         window, logged as [callout]."""
         turn = self._start_turn(prompt, "mic", event=True, label="callout")
         turn.limit = config.WATCH_COMMENT_MAX_SENTENCES
         turn.avoid = list(self.recent_comments)
+        turn.about = scene
         await asyncio.wait([turn.task])
         if turn.spoken:                                  # not in memory, so he'd repeat himself without this
             self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
@@ -1394,6 +1485,9 @@ class Garbis:
                 if interrupted:
                     tags.append("interrupted")
                 self.transcript.said(" ".join(turn.spoken), ", ".join(tags))
+            if turn.spoken:
+                remembered = turn.fixed is None and bool(turn.text) and not turn.event
+                self.last_spoken = (" ".join(turn.spoken), time.monotonic(), remembered, turn.about)
             if turn.fixed is None and turn.text and not turn.event:
                 said = " ".join(turn.spoken)
                 if interrupted and said:

@@ -39,8 +39,10 @@ def match(text: str) -> Optional[str]:
     lt = longterm_command(phrase)
     if lt:
         return lt
-    if re.search(r"\b(?:save|take|grab|keep)\s+(?:a\s+|the\s+|this\s+)?(?:screenshot|screen shot|screen cap|"
-                 r"picture of (?:my |the )?screen)\b|\bscreenshot (?:this|that)\b", phrase):
+    # "save your screen shot" / "save his screenshot" / "save with screenshot": whisper's takes (2026-12-10 logs)
+    if re.search(r"\b(?:save|take|grab|keep)\s+(?:a\s+|the\s+|this\s+|my\s+|your\s+|his\s+|with\s+|another\s+|"
+                 r"one more\s+)?(?:screenshot|screen shot|screen cap|picture of (?:my |the )?screen)\b|"
+                 r"\bscreenshot (?:this|that)\b", phrase):
         return "screenshot_save"       # 2026-12-10: for HUD calibration (phase 3) and for Claude to look at
     channel = channel_command(text)
     if channel:

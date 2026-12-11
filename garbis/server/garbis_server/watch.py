@@ -154,7 +154,7 @@ class Watcher:
         recent = getattr(g, "recent_comments", [])
         if recent:                                                # "looting like a pro" three times in one match
             prompt = prompt.rstrip("]") + config.WATCH_NO_REPEAT.format(said=" / ".join(recent)) + "]"
-        await g.watch_comment(prompt)
+        await g.watch_comment(prompt, scene)
 
     async def on_hud(self, hud: Hud):
         """A HUD read (phase 3's reader, every ~0.5-1 s): danger callouts right away, pre-written, no LLM. They skip

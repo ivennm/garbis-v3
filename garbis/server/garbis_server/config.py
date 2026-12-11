@@ -397,6 +397,11 @@ _INTRO = ("You are my AI assistant named Garbis, a cute little robot assistant I
           "You can respond to simple greetings by saying something like 'Hello, my name is Garbis, how can I help?' "
           "but only if you haven't said it recently. ")
 OWNER_REAL_NAME = "Iven"      # 2026-12-10: "how's my name?" got "I don't store names, sir."
+# Locked in (2026-12-10 logs): with "a cute little robot assistant" he kept saying "I'm just a little robot
+# assistant", "I'm just a calm robot; anger isn't my design", "I don't sleep sir; I just process data".
+_INTRO_LOCKED = ("You are Garbis, my AI sidekick; I carry you with me everywhere. Talk like a person, not a product: "
+                 "don't call yourself a robot, an assistant or a program, and don't explain what you were built or "
+                 "designed for, unless I ask what you are. ")
 _REAL_NAME = (f"My real name is {OWNER_REAL_NAME} (spelled I-v-e-n); if I or anyone asks what my name is, it's "
               f"{OWNER_REAL_NAME}. ")
 _OWNER = ("My name is Supreme Master Leader Sama. Use it only once in a while, not in every reply; most replies "
@@ -478,7 +483,8 @@ HIGH_SUFFIX = (" Be accurate. If you don't know, say so; don't make numbers up. 
 GUEST_TAG = "[guest] "
 # Tacked-on filler the model copies from memory ("Thanks. Got it.", "Got it. Let's go."): dropped when it's not
 # the whole reply (conversation.capped). Lowercase, no punctuation.
-FILLER_PIECES = ("got it", "got it sir", "okay", "ok", "alright", "understood", "noted", "on it", "lets go")
+FILLER_PIECES = ("got it", "got it sir", "okay", "ok", "alright", "understood", "noted", "on it", "lets go",
+                 "i see", "i see sir")   # 2026-12-10: "I see. I was mistaken." / "I see. Let's try something else."
 SIR_EVERY_TURNS = 4                # locked in: "sir" is kept in at most one reply this many turns (speech.drop_sir)
 
 # Hard caps on spoken sentences (conversation.max_sentences): the reply is cut off after this many, whatever the
@@ -528,7 +534,7 @@ MODES = {
         # (same speed, but wrong facts and drifted into "let me think" mid-story)
         "model": os.getenv("GARBIS_HIGH_MODEL", "qwen3:4b-instruct"),
         "num_ctx": 4096, "temperature": 0.5, "num_predict": 400,
-        "system": (_INTRO + _OWNER_LOCKED + _STYLE_LOCKED + _SHORT_LOCKED + _SOURCES_LOCKED + _MEMORY + _TWITCH
+        "system": (_INTRO_LOCKED + _OWNER_LOCKED + _STYLE_LOCKED + _SHORT_LOCKED + _SOURCES_LOCKED + _MEMORY + _TWITCH
                    + HIGH_SUFFIX),
         # no _MAKE_UP. Appended to each new message (not to memory): memory is full of regular-mode replies with
         # beeps and the long title, and the model copies them unless reminded right where it starts answering.
@@ -618,7 +624,19 @@ NOT_ON_SCREEN_AFTER_THIS = (
     "song", "songs", "music", "sound", "sounds", "beat", "voice", "track", "album", "podcast",
     "morning", "afternoon", "evening", "night", "week", "weekend", "month", "year", "time", "season",
     "is", "was", "has", "feels", "sucks", "rocks",
+    # 2026-12-10: "this can't suck. there's a real team coming though." looked at the screen
+    "isn't", "wasn't", "can't", "could", "couldn't", "would", "will", "won't", "should", "does", "doesn't", "did",
+    "didn't", "just", "really", "makes", "made", "gonna", "might", "must", "means",
 )
+# "what are you talking about?" (conversation.asks_what_he_meant): answered from what he said last, if it was this
+# recent. A callout isn't in memory, so it goes in as context.
+WHAT_HE_MEANT_S = 120
+WHAT_HE_MEANT_CONTEXT = ("[You just said this out loud to me: \"{said}\"{about}. I'm asking what you meant: say it "
+                         "plainly in one short spoken sentence, no apology.]\n")
+WHAT_HE_MEANT_ABOUT = " (you said it about what you saw on my screen: {scene})"
+# "this <word>" where <word> came up in my last few messages (not screen questions) is about our talk, not the
+# screen: "what's your opinion on this drama?" after asking about the drama (2026-12-10)
+TALKED_ABOUT_MESSAGES = 8
 
 # =========================
 # COMMANDS
