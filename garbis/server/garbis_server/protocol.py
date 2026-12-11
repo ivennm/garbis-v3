@@ -11,6 +11,7 @@ import numpy as np
 MIC = 0x01          # app -> server: 16 kHz mono int16 LE, 20 ms per frame
 DESKTOP = 0x02      # app -> server: same, desktop audio
 SCREEN = 0x03       # app -> server: u32 request_id (0 = the regular one), JPEG of the main monitor
+HUD = 0x04          # app -> server: u8 count, then per crop: u8 id length, id (utf-8), u32 PNG length, PNG
 CLIP = 0x10         # server -> app: u32 turn_id, u16 seq, mp3 bytes
 
 AUDIO_SOURCES = {MIC: "mic", DESKTOP: "desktop"}
@@ -41,6 +42,40 @@ def parse_screen(data: bytes) -> tuple[int, bytes] | None:
 def pack_screen(request_id: int, jpeg: bytes) -> bytes:
     """Test helper: what the app sends."""
     return _SCREEN_HEADER.pack(SCREEN, request_id) + jpeg
+
+
+MAX_HUD_BYTES = 1_000_000
+_PNG_MAGIC = b"\x89PNG"
+
+
+def parse_hud(data: bytes) -> dict[str, bytes] | None:
+    """HUD crops (constant watch, phase 5): {box id: PNG}, or None if the frame is malformed."""
+    if len(data) < 2 or data[0] != HUD or len(data) > MAX_HUD_BYTES:
+        return None
+    count, pos, crops = data[1], 2, {}
+    try:
+        for _ in range(count):
+            n = data[pos]
+            box_id = data[pos + 1:pos + 1 + n].decode()
+            pos += 1 + n
+            (size,) = struct.unpack_from("<I", data, pos)
+            png = data[pos + 4:pos + 4 + size]
+            pos += 4 + size
+            if len(png) != size or png[:4] != _PNG_MAGIC:
+                return None
+            crops[box_id] = png
+    except (IndexError, struct.error, UnicodeDecodeError):
+        return None
+    return crops if pos == len(data) else None
+
+
+def pack_hud(crops: dict[str, bytes]) -> bytes:
+    """Test helper: what the app sends."""
+    out = bytearray([HUD, len(crops)])
+    for box_id, png in crops.items():
+        raw = box_id.encode()
+        out += bytes([len(raw)]) + raw + struct.pack("<I", len(png)) + png
+    return bytes(out)
 
 
 def pack_clip(turn_id: int, seq: int, mp3: bytes) -> bytes:

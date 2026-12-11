@@ -320,6 +320,10 @@ class Garbis:
         self._turn_ids = itertools.count(1)
         self.screenshot: Optional[bytes] = None       # latest JPEG of the main monitor (RAM only)
         self.screenshot_at = 0.0
+        self.hud_crops: dict[str, bytes] = {}         # latest HUD crops from the app (RAM only), box id -> PNG
+        self.hud_at = 0.0
+        self.hud_reader = None                         # crops -> callouts.Hud | None (phase 3); None = not yet
+        self.on_hud_read = None                        # async Hud -> None: the watcher's danger callouts (main.py)
         self._screen_requests: dict[int, asyncio.Future] = {}
         self._screen_ids = itertools.count(1)
         self.screen_reason = ""                        # why the app last couldn't send one
@@ -407,6 +411,7 @@ class Garbis:
         self.post({"type": "switches", **self._switches_msg()})
         if changed and name == "constant_watch":
             self._watch_mode(on)
+            self._post_hud()
         return True
 
     def _watch_mode(self, on: bool):
@@ -443,6 +448,24 @@ class Garbis:
             return self.screenshot
         return None
 
+    def on_hud(self, crops: dict[str, bytes]):
+        """HUD crops from the app (phase 5): read them into a Hud and hand it to the watcher's callouts."""
+        self.hud_crops, self.hud_at = crops, time.monotonic()
+        if self.hud_reader is None or self.on_hud_read is None:
+            return
+        try:
+            hud = self.hud_reader(crops)
+        except Exception as e:                        # a bad crop must never cost anything else
+            log.warning("hud: couldn't read the crops (%s)", e)
+            return
+        if hud is not None:
+            self._spawn(self.on_hud_read(hud))
+
+    def _post_hud(self):
+        """Tells the app which HUD rectangles to send, and how often (nothing while constant watch is off)."""
+        boxes = config.HUD_BOXES if self.switches.get("constant_watch") else []
+        self.post({"type": "hud_crops", "every_ms": config.HUD_EVERY_MS, "boxes": boxes})
+
     def on_active_changed(self, conn):
         self._spawn(self._device_changed(conn))
 
@@ -460,6 +483,7 @@ class Garbis:
         if conn is not None:
             self.ui.set_state("idle", force=True)      # the new app has no state yet
             self._post_mode()
+            self._post_hud()
 
     # =========================================================
     # Audio in

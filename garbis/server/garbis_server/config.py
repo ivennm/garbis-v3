@@ -911,6 +911,12 @@ WATCH_EVENT_PROMPTS = {
     "DEAD": ("[Constant watch: I just got eliminated. What's on screen: {scene}. ONE short line to cheer me up or "
              "tease me gently, under 10 words.]"),
 }
+# HUD crops (2026-12-10, phase 5): while constant watch is on, the app captures these rectangles of the main
+# monitor every HUD_EVERY_MS and sends them as PNGs (protocol.HUD). Fractions of the screen (0-1), so they work at
+# any resolution with the same HUD scale. Empty until phase 3 measures the Fortnite HUD on real screenshots: then
+# the app sends nothing extra. {"id": "health", "x": 0.03, "y": 0.9, "w": 0.15, "h": 0.02}
+HUD_BOXES: list[dict] = []
+HUD_EVERY_MS = 750
 # Danger callouts (2026-12-10, phase 5, callouts.py): HUD events -> pre-written lines, no LLM. The HUD reader
 # (phase 3) still needs real Fortnite screenshots; these thresholds are first guesses to tune in a real match.
 CALLOUT_BIG_DAMAGE = 50            # health + shield lost within the window = "taking damage"

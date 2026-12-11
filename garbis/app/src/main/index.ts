@@ -10,10 +10,10 @@ import { join } from 'node:path'
 import { hostname } from 'node:os'
 import { app, BrowserWindow, ipcMain, nativeImage, session, shell, systemPreferences } from 'electron'
 import appIcon from '../../resources/icon.png?asset'
-import type { AppInfo, Layout, Settings, TrayAction, TrayState } from '../shared/types'
+import type { AppInfo, HudBox, Layout, Settings, TrayAction, TrayState } from '../shared/types'
 import { setupDesktopAudio } from './desktopAudio'
 import { applyAlwaysOnTop } from './onTop'
-import { captureMainScreen } from './screenCapture'
+import { captureHudCrops, captureMainScreen } from './screenCapture'
 import { loadSettings, saveSettings } from './settings'
 import { GarbisTray } from './tray'
 import { checkNow, downloadMacUpdate, installUpdate, installUpdateNow, setupUpdates, updateStatus } from './updater'
@@ -182,6 +182,7 @@ ipcMain.handle('window:layout', (_e, next: Layout) => {
   if (next in LAYOUTS) setLayout(next)
 })
 
+ipcMain.handle('hud:capture', (_e, boxes: unknown) => captureHudCrops(validBoxes(boxes)))
 ipcMain.handle('screen:capture', (_e, maxWidth: number) => captureMainScreen(Math.min(Math.max(Number(maxWidth) || 768, 320), 1920)))
 
 ipcMain.handle('updates:status', () => updateStatus())
@@ -242,4 +243,14 @@ if (!app.requestSingleInstanceLock()) {
 
   // The window only hides, so this only happens when quitting.
   app.on('window-all-closed', () => app.quit())
+}
+
+/** HUD boxes from the server, checked before they reach desktopCapturer: at most 16, fractions inside the screen. */
+function validBoxes(raw: unknown): HudBox[] {
+  if (!Array.isArray(raw)) return []
+  const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1
+  return raw
+    .filter((b) => b && typeof b.id === 'string' && b.id.length <= 32 && ok(b.x) && ok(b.y) && ok(b.w) && ok(b.h))
+    .slice(0, 16)
+    .map((b) => ({ id: b.id, x: b.x, y: b.y, w: b.w, h: b.h }))
 }

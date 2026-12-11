@@ -2,14 +2,14 @@
  * Wires the socket, the mic and the player together and keeps the store up to date.
  * Components call its actions; nothing else talks to the server.
  */
-import type { AppInfo, Settings, TrayAction, TrayState } from '../../shared/types'
+import type { AppInfo, HudBox, Settings, TrayAction, TrayState } from '../../shared/types'
 import { startMic } from './audio/capture'
 import type { Capture } from './audio/capture'
 import { DesktopAudioError, startDesktop } from './audio/desktop'
 import type { DesktopCapture } from './audio/desktop'
 import { desktopGated } from './audio/echo'
 import { ClipPlayer, WebAudioOut } from './audio/player'
-import { DESKTOP, MIC, PROTOCOL_VERSION, packAudio, packScreen } from './net/protocol'
+import { DESKTOP, MIC, PROTOCOL_VERSION, packAudio, packHud, packScreen } from './net/protocol'
 import type { Mode, ServerMessage, SwitchName, Switches } from './net/protocol'
 import { GarbisSocket } from './net/socket'
 import { IS_WEB } from './platform'
@@ -66,6 +66,8 @@ class Controller {
   private started = false
   private lastTray = ''
   private capturing = false
+  private hudTimer: ReturnType<typeof setInterval> | null = null
+  private hudBusy = false
   private readonly onMicLevel = levelMeter('micLevel')
   private readonly onDesktopLevel = levelMeter('desktopLevel')
 
@@ -228,6 +230,7 @@ class Controller {
       onStatus: (conn, detail) => {
         useGarbis.setState({ conn, connDetail: detail ?? null })
         if (conn !== 'online') {
+          this.setHud([], 0) // the server says again what it wants once it's back
           this.player.stopAll()
           useGarbis.setState({ active: false, face: 'idle', source: null })
         }
@@ -291,6 +294,9 @@ class Controller {
       case 'capture_screen':
         void this.sendScreen(m.request_id)
         break
+      case 'hud_crops':
+        this.setHud(m.boxes, m.every_ms)
+        break
     }
   }
 
@@ -349,6 +355,27 @@ class Controller {
       if (!s.screenLive || s.screenError) useGarbis.setState({ screenLive: true, screenError: null })
     } finally {
       this.capturing = false
+    }
+  }
+
+  /** Constant watch HUD crops (phase 5): the boxes the server wants, every `everyMs`; [] stops. */
+  private setHud(boxes: HudBox[], everyMs: number): void {
+    if (this.hudTimer) clearInterval(this.hudTimer)
+    this.hudTimer = null
+    if (!boxes.length || IS_WEB) return
+    this.hudTimer = setInterval(() => void this.sendHud(boxes), Math.max(250, everyMs))
+  }
+
+  private async sendHud(boxes: HudBox[]): Promise<void> {
+    const s = useGarbis.getState()
+    if (!this.settings.screenVision || this.hudBusy) return
+    if (s.conn !== 'online' || !s.active || !this.socket?.ready) return
+    this.hudBusy = true
+    try {
+      const cap = await window.garbis.captureHud(boxes)
+      if (cap.ok) this.socket?.sendBinary(packHud(cap.crops))
+    } finally {
+      this.hudBusy = false
     }
   }
 

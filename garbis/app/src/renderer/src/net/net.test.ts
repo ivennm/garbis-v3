@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CLIP, MIC, packAudio, unpackClip } from './protocol'
+import { CLIP, MIC, packAudio, packHud, unpackClip } from './protocol'
 import { GarbisSocket, MAX_RETRY_MS, nextDelay } from './socket'
 import type { ConnStatus } from './socket'
 
@@ -151,5 +151,18 @@ describe('GarbisSocket', () => {
     socket.stop()
     vi.advanceTimersByTime(10_000)
     expect(FakeWebSocket.instances).toHaveLength(1)
+  })
+})
+
+describe('packHud (constant watch HUD crops, phase 5)', () => {
+  it('matches server/garbis_server/protocol.py parse_hud', () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2])
+    const out = new Uint8Array(packHud([{ id: 'hp', png }]))
+    // type, count, id length, "hp", u32 LE 6, the PNG (same bytes as test_callouts.py test_hud_frame_matches_the_app)
+    expect(Array.from(out)).toEqual([0x04, 1, 2, 104, 112, 6, 0, 0, 0, 0x89, 0x50, 0x4e, 0x47, 1, 2])
+  })
+
+  it('packs no crops as an empty frame', () => {
+    expect(Array.from(new Uint8Array(packHud([])))).toEqual([0x04, 0])
   })
 })

@@ -97,6 +97,10 @@ class SessionManager:
                             shot = protocol.parse_screen(data)
                             if shot:
                                 self.handler.on_screen(*shot)
+                        elif data[:1] == bytes([protocol.HUD]):
+                            crops = protocol.parse_hud(data)
+                            if crops is not None and hasattr(self.handler, "on_hud"):
+                                self.handler.on_hud(crops)
                         else:
                             parsed = protocol.parse_audio(data)
                             if parsed:

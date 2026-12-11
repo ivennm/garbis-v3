@@ -2,11 +2,13 @@
  * Wire format between the app and the server (ARCHITECTURE.md §5).
  * Mirrors server/garbis_server/protocol.py; bump PROTOCOL_VERSION on both sides together.
  */
+import type { HudBox } from '../../../shared/types'
 
 export const PROTOCOL_VERSION = 1
 export const MIC = 0x01 // app -> server: 16 kHz mono int16 LE, 20 ms per frame
 export const DESKTOP = 0x02 // app -> server: same, desktop audio
 export const SCREEN = 0x03 // app -> server: u8 type, u32 LE request_id (0 = the regular one), JPEG
+export const HUD = 0x04 // app -> server: u8 type, u8 count, per crop: u8 id length, id, u32 LE PNG length, PNG
 export const CLIP = 0x10 // server -> app: u8 type, u32 LE turn_id, u16 LE seq, mp3 bytes
 export const FRAME_SAMPLES = 320
 const CLIP_HEADER = 7
@@ -64,6 +66,7 @@ export type ServerMessage =
     }
   | { type: 'error'; code: string; message: string }
   | { type: 'capture_screen'; request_id: number }
+  | { type: 'hud_crops'; every_ms: number; boxes: HudBox[] } // constant watch: [] = send none
 
 export interface Hello {
   type: 'hello'
@@ -94,6 +97,26 @@ export function packAudio(type: number, pcm: ArrayBuffer): ArrayBuffer {
   const out = new Uint8Array(1 + pcm.byteLength)
   out[0] = type
   out.set(new Uint8Array(pcm), 1)
+  return out.buffer
+}
+
+export function packHud(crops: { id: string; png: Uint8Array }[]): ArrayBuffer {
+  const enc = new TextEncoder()
+  const ids = crops.map((c) => enc.encode(c.id).slice(0, 255))
+  const size = 2 + crops.reduce((n, c, i) => n + 1 + ids[i].length + 4 + c.png.byteLength, 0)
+  const out = new Uint8Array(size)
+  const view = new DataView(out.buffer)
+  out[0] = HUD
+  out[1] = crops.length
+  let pos = 2
+  crops.forEach((c, i) => {
+    out[pos] = ids[i].length
+    out.set(ids[i], pos + 1)
+    pos += 1 + ids[i].length
+    view.setUint32(pos, c.png.byteLength, true)
+    out.set(c.png, pos + 4)
+    pos += 4 + c.png.byteLength
+  })
   return out.buffer
 }
 

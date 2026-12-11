@@ -27,6 +27,18 @@ export interface Settings {
 /** A screenshot of the main monitor for screen vision (JPEG), or why there isn't one. */
 export type ScreenCapture = { ok: true; jpeg: Uint8Array } | { ok: false; reason: string }
 
+/** A HUD rectangle to capture for constant watch (phase 5), in fractions of the main monitor (0-1). */
+export interface HudBox {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** Lossless PNG crops of the HUD, one per box, or why there aren't any. */
+export type HudCapture = { ok: true; crops: { id: string; png: Uint8Array }[] } | { ok: false; reason: string }
+
 /** Window layouts: the face alone, the face + transcript, or settings. */
 export type Layout = 'face' | 'transcript' | 'settings'
 
@@ -82,6 +94,7 @@ export interface GarbisBridge {
   setTrayState(state: TrayState): void
   /** Screenshot of the main monitor, scaled to at most `maxWidth` px wide. */
   captureScreen(maxWidth: number): Promise<ScreenCapture>
+  captureHud(boxes: HudBox[]): Promise<HudCapture>
   /** Returns an unsubscribe function. */
   onTrayAction(handler: (action: TrayAction) => void): () => void
   /** Settings were changed outside the renderer (the tray's "Start in the tray"). */

@@ -156,3 +156,50 @@ async def test_opening_the_map_doesnt_let_callouts_repeat():
     await w.on_scene("MENU", "lobby")
     await w.on_scene("MENU", "lobby")                              # really back in the lobby
     assert w.callouts.said == {}
+
+
+# ---- HUD crops on the wire (phase 5 transport) ----
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+
+
+def test_hud_frame_round_trip():
+    from garbis_server import protocol
+    crops = {"health": PNG, "shield": PNG + b"y"}
+    assert protocol.parse_hud(protocol.pack_hud(crops)) == crops
+    assert protocol.parse_hud(protocol.pack_hud({})) == {}
+
+
+@pytest.mark.parametrize("bad", [b"", bytes([0x04]), bytes([0x03, 0]), bytes([0x04, 1, 3]) + b"abc",
+                                 bytes([0x04, 1, 1]) + b"a" + (5).to_bytes(4, "little") + b"notpn"])
+def test_bad_hud_frames_are_dropped(bad):
+    from garbis_server import protocol
+    assert protocol.parse_hud(bad) is None
+
+
+async def test_hud_crops_go_through_the_reader_to_the_watcher(monkeypatch):
+    g, app, brain, voice, w = watching()
+    g.on_hud_read = w.on_hud
+    g.hud_reader = lambda crops: Hud(health=10, shield=0, heals=0) if "health" in crops else None
+    g.on_hud({"health": PNG})
+    await until(lambda: voice.spoken)
+    assert voice.spoken[0] in config.CALLOUT_LINES[("no_heals", 2)]["high"]
+
+
+async def test_app_is_told_which_boxes_to_send(monkeypatch):
+    monkeypatch.setattr(config, "HUD_BOXES", [{"id": "health", "x": 0.1, "y": 0.9, "w": 0.1, "h": 0.02}])
+    brain = FakeBrain()
+    brain.mode = "high"
+    g, app, _, _ = make_garbis(brain)
+    g.set_switch("constant_watch", True)
+    await asyncio.sleep(0.05)
+    assert app.of("hud_crops")[-1]["boxes"] == config.HUD_BOXES
+    g.set_switch("constant_watch", False)
+    await asyncio.sleep(0.05)
+    assert app.of("hud_crops")[-1]["boxes"] == []
+
+
+def test_hud_frame_matches_the_app():
+    # the same bytes app/src/renderer/src/net/net.test.ts expects from packHud
+    from garbis_server import protocol
+    frame = bytes([0x04, 1, 2, 104, 112, 6, 0, 0, 0, 0x89, 0x50, 0x4E, 0x47, 1, 2])
+    assert protocol.parse_hud(frame) == {"hp": bytes([0x89, 0x50, 0x4E, 0x47, 1, 2])}
