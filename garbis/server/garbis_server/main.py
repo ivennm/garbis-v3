@@ -49,7 +49,8 @@ class Server:
         self.ready = False
         self.stt = Transcriber()
         self.sessions = SessionManager()
-        self.memory = Memory(config.DATA_DIR / MEMORY_FILE, config.MEMORY_SIZE)
+        self.memory = Memory(config.DATA_DIR / MEMORY_FILE, config.MEMORY_SIZE, config.MEMORY_MAX_CHARS,
+                             config.MEMORY_KEEP_CHARS)
         self.longterm = LongTerm(config.DATA_DIR / LONGTERM_FILE)
         self.brain: Brain | None = None
         self.twitch = Twitch()

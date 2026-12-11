@@ -71,9 +71,11 @@ class Brain:
         return ([{"role": "system", "content": self.system_prompt(self.spec["system"])}]
                 + [dict(m) for m in self.memory.messages])
 
-    def messages(self, text: str, source: str, context: str = "", long: bool = False) -> list[dict]:
+    def messages(self, text: str, source: str, context: str = "", long: bool = False, aside: str = "") -> list[dict]:
         """`context` (e.g. recent chat) wraps this message only; memory keeps just `text`. If it contains
-        "{question}", the question goes there (instructions after it), otherwise in front of it."""
+        "{question}", the question goes there (instructions after it), otherwise in front of it.
+        `aside` (what he overheard that my message may refer to, config.REFERENCE_ASIDE) goes in front of this
+        message only, like `context`, but the usual length reminder stays."""
         reminder = self.spec.get("reminder", "")       # locked in mode's style nudge; never stored in memory
         if not context:                                # searches / chat recaps set their own length
             reminder = (config.LONG_REMINDER if long else config.BRIEF_REMINDER) + reminder
@@ -81,7 +83,7 @@ class Brain:
         if not context and re.search(r"\b(chat|chats|twitch)\b", text.lower()):
             reminder = config.CHAT_AWARE_REMINDER + reminder
         content = context.replace("{question}", question) if "{question}" in context else context + question
-        return self._history() + [{"role": "user", "content": content + reminder}]
+        return self._history() + [{"role": "user", "content": aside + content + reminder}]
 
     async def only_loaded(self, keep: str):
         """Makes room for `keep` before it loads. 2026-12-09: on the 8 GB RTX 3060 PC a 5 GB talking model + the
@@ -320,7 +322,7 @@ class Brain:
         return sorted({int(n) for n in re.findall(r"\d+", reply["message"]["content"])})
 
     async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
-                               context: str = "", long: bool = False) -> AsyncIterator[str]:
+                               context: str = "", long: bool = False, aside: str = "") -> AsyncIterator[str]:
         """With `image` (a JPEG of the screen), the vision model answers instead; call restore() afterwards."""
         # Cancelling the task that iterates this closes the HTTP stream,
         # which makes Ollama stop generating immediately.
@@ -330,12 +332,14 @@ class Brain:
                 async for sentence in self._stream(text, source, image, context, long):
                     yield sentence
             return
-        async for sentence in self._stream(text, source, image, context, long):
+        async for sentence in self._stream(text, source, image, context, long, aside):
             yield sentence
 
-    async def _stream(self, text: str, source: str, image: bytes | None, context: str, long: bool):
+    async def _stream(self, text: str, source: str, image: bytes | None, context: str, long: bool,
+                      aside: str = ""):
         if image is None:
-            model, messages, options = self.model, self.messages(text, source, context, long), self._options()
+            model, messages = self.model, self.messages(text, source, context, long, aside)
+            options = self._options()
         else:
             self.vision_used = True
             # its own short prompt, no memory (see config.VISION_SYSTEM); the reply still goes into memory

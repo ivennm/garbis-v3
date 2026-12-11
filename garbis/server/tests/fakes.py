@@ -80,6 +80,7 @@ class FakeBrain:
         self.images: list[bytes | None] = []          # image passed to each stream_sentences call
         self.texts: list[str] = []                    # text passed to each stream_sentences call
         self.contexts: list[str] = []                 # context passed to each stream_sentences call
+        self.asides: list[str] = []                   # aside (overheard lines it may refer to) per call
         self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
         self.route_answer = "ANSWER"                  # what decide() says (ANSWER / LOOK / SEARCH / HEARD)
@@ -107,7 +108,8 @@ class FakeBrain:
         self.scenes: list[str] = []                   # what scene() answers, in order
         self.scene_images: list[bytes] = []
 
-    async def stream_sentences(self, text, source, image=None, context="", long=False):
+    async def stream_sentences(self, text, source, image=None, context="", long=False, aside=""):
+        self.asides.append(aside)
         self.sources.append(source)
         self.longs.append(long)
         self.images.append(image)

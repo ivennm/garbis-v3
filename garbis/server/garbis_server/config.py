@@ -39,7 +39,14 @@ VRAM_BUDGET_GB = float(os.getenv("GARBIS_VRAM_BUDGET_GB", "0"))
 MODEL_VRAM_GB = {                  # measured with num_ctx 4096 (ollama ps); learned at runtime too
     "qwen3:4b-instruct": 3.18, "qwen3.5:4b": 3.13, "qwen3.5:2b": 2.7, "llama3.1:8b": 4.92, "llama3.2:latest": 2.6,
 }
-MEMORY_SIZE = 10               # exchanges kept; past this the oldest half is dropped at once (v3)
+# Exchanges kept; past this the oldest half is dropped at once (v3). 2026-12-11: 10 -> 20. At 10 he sometimes knew only
+# the last 5 (right after a cut), and lost what we'd said a few minutes earlier. Memory is the cached prefix, so a
+# longer one costs nothing per reply, only one re-read after a cut.
+MEMORY_SIZE = 20
+# ...and at most this many characters (~1500 tokens), so a few long stories can't push the system prompt out of
+# num_ctx 4096 (system ~1000 tokens + this + a search's results + the reply). Past it the oldest go down to KEEP.
+MEMORY_MAX_CHARS = 6000
+MEMORY_KEEP_CHARS = 3500
 DEFAULT_MODE = "low"
 
 # =========================
@@ -767,8 +774,20 @@ DECIDE_ROUTE_PROMPT = (
 # stays in RAM for OVERHEARD_KEEP_S (never on disk; ignored phrases aren't in the logs either). An ask about it
 # gets those lines as that turn's context. Asks are logged as [heard] / [heard + search] so the logs show which
 # wordings people really use (add them here).
-OVERHEARD_KEEP_S = 90
-OVERHEARD_MAX_LINES = 30
+OVERHEARD_KEEP_S = 90              # "did you hear that?" gets this much
+OVERHEARD_MAX_LINES = 150         # 10 minutes of a busy call
+# 2026-12-11: what he overheard (and his own callouts) is kept this long, still RAM only, so a normal message that
+# refers back to it gets the lines it means (overheard.relevant) in front of it, for that turn only (not memory).
+OVERHEARD_REMEMBER_S = 600
+REFERENCE_MAX_LINES = 8            # at most this many lines in front of one message (~25 tokens each)
+REFERENCE_JUST_S = 60              # "is that true?" / "he's wrong": the last few lines from this long ago...
+REFERENCE_JUST_LINES = 4           # ...at most this many
+REFERENCE_LINE_CHARS = 200         # a longer line is cut
+REFERENCE_ASIDE = (
+    "[Said near you, not to you, oldest first (whisper wrote it down, words may be misheard):]\n{lines}\n"
+    "[If my message refers to any of that (\"that\", \"what he said\", \"earlier\"...), use it, and talk about it "
+    "like you heard it yourself. If it doesn't, ignore it and don't mention it.]\n\n"
+)
 HEARD_PHRASES = (                  # on word boundaries (overheard.wants_heard)
     "hearing this", "hearing that", "hear this", "hear that", "heard this", "heard that", "you hear",
     "you heard", "catch that", "caught that", "listening to this", "listen to this", "listen to her",

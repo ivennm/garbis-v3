@@ -999,6 +999,17 @@ class Garbis:
             self._heard("mic", text, label, who)
             self._start_turn(text, "mic", t_heard, t_stt, optional=optional, who=who).long = long
 
+    def _aside(self, turn: Turn) -> str:
+        """What he overheard (or said in a callout) that this message may refer to, for this turn only
+        (config.REFERENCE_ASIDE, overheard.relevant). "" most of the time: then the turn costs nothing extra."""
+        if turn.event or not turn.text:
+            return ""
+        lines = self.overheard.relevant(turn.text)
+        if not lines:
+            return ""
+        log.info("Garbis: (with %d overheard lines it may refer to)", lines.count("\n") + 1)
+        return config.REFERENCE_ASIDE.format(lines=lines)
+
     def _talked_about(self, text: str) -> bool:
         """ "what's your opinion on this drama?" right after we talked about the drama (2026-12-10): "this" points at
         our conversation, not the screen. Only for a bare "this <word>"; SCREEN_PHRASES ("this boss") still look."""
@@ -1082,6 +1093,7 @@ class Garbis:
         elif kind == "forget":
             await self._cancel_turn()
             self.brain.forget()
+            self.overheard.clear()                       # "our conversation's wiped": what he overheard too
             self.last_long = False
             if self.on_memory_changed:
                 self.on_memory_changed(True)             # save the empty memory + re-prime the cache
@@ -1238,12 +1250,15 @@ class Garbis:
         await asyncio.wait([turn.task])
         if turn.spoken:                                  # not in memory, so he'd repeat himself without this
             self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
+            self.overheard.said(" ".join(turn.spoken))   # "what did you say about the storm?" later
 
     async def callout(self, line: str):
         """A danger callout (watch.py on_hud, phase 5): one pre-written line, no LLM. Not remembered, no follow-up
         window, logged as [callout]."""
         turn = self._start_turn(None, "mic", fixed=[line], event=True, label="callout")
         await asyncio.wait([turn.task])
+        if turn.spoken:
+            self.overheard.said(" ".join(turn.spoken))
 
     async def viewer_reply(self, prompt: str):
         """A viewer's "@garbis reply: ..." (viewers.py), answered out loud. Like a thank-you (not remembered, no
@@ -1410,7 +1425,8 @@ class Garbis:
                 else:
                     limit = max_sentences(turn.text, turn.context)
                 stream = self.brain.stream_sentences(turn.text, self._src(turn), context=turn.context,
-                                                     long=turn.long or wants_long(turn.text or ""))
+                                                     long=turn.long or wants_long(turn.text or ""),
+                                                     aside=self._aside(turn))
                 async for s in capped(stream, limit):
                     if not turn.t_first_text:
                         turn.t_first_text = time.monotonic()
@@ -1780,6 +1796,8 @@ class Garbis:
             log.warning("chime-in check failed (%s); staying quiet", e)
             chime = False
         log.info("Garbis: %s", "(chiming in)" if chime else "(stayed quiet)")
+        if not chime and turn.text:                      # 2026-12-11: kept, so "garbis, what I said earlier" works
+            self.overheard.add(turn.source, turn.text, self._overheard_who(turn.source, turn.who))
         if not chime and self.turn is turn:
             self.turn = None
             if not self.mic_speaking:

@@ -302,7 +302,7 @@ The "make up a number" sentence is **only in low mode** (PLAN.md §5).
 **Memory is chat messages:** `[system, user, assistant, user, assistant, …, new user]`.
 - Desktop questions are stored as `"[guest] …"`.
 - An interrupted reply is stored as what was actually said, plus ` ... [you got interrupted here]`, same as v2.
-- **The list is only ever appended to.** When it goes over `MEMORY_SIZE` exchanges (10), the oldest half is dropped in one go, and the cache is re-primed in the background as soon as Garbis is idle.
+- **The list is only ever appended to.** When it goes over `MEMORY_SIZE` exchanges (20), or `MEMORY_MAX_CHARS` (6000, so a few long stories can't push the system prompt out of the 4096-token context), the oldest are dropped in one go (half the exchanges, or down to `MEMORY_KEEP_CHARS`), and the cache is re-primed in the background as soon as Garbis is idle.
 - **Saved to `data/memory.json`** after every turn, and reloaded and re-primed at startup.
 - **Memory is shared across modes.** A mode switch rebuilds the system prompt, which is a cache miss anyway because the model changes.
 - **Permanent memory** (§8h) is a block at the end of the system prompt. It changes rarely; a change re-primes the cache once, like an eviction.
@@ -367,7 +367,7 @@ Every chat message (the word filter's hidden ones too) goes to `Moderator.on_cha
 
 ## 8e. Overheard (added 2026-12-10)
 
-- **`overheard.py`:** every phrase whisper writes down that isn't for Garbis (`ignored`), from the mic and desktop audio, stays in RAM for `OVERHEARD_KEEP_S` (90 s, 30 lines), labelled "You (owner)", "Christy (in the room)", "Someone else in the room", "On the call / desktop audio", or "Near the mic" without voices. Never on disk; cleared when the active device changes.
+- **`overheard.py`:** every phrase whisper writes down that isn't for Garbis (`ignored`), from the mic and desktop audio, stays in RAM for `OVERHEARD_REMEMBER_S` (10 min, 150 lines), labelled "Me", "Christy (in the room)", "Someone else in the room", "On the call / desktop audio", or "Near my mic" without voices. So do mentions he decided not to answer, and his own callouts and watch comments ("You (Garbis), out loud": they aren't in memory). An ask about it ("are you hearing this?") gets the last `OVERHEARD_KEEP_S` (90 s). A normal message that refers back gets the lines it means in front of it, for that turn only (`overheard.relevant`, `REFERENCE_ASIDE`): "what was I saying earlier?" gets the last 8, "is that true?" the last few from the past minute, and any line sharing a word with the message ("sushi") comes along. Nothing matches: nothing is added. Never on disk; cleared when the active device changes and by "forget everything".
 - **Asks:** `HEARD_PHRASES` ("are you hearing this", "did you hear that", "is she right", "is he lying", "back me up", "fact check", …; not "can you hear me") go first, before search and screen. The lines go in as that turn's context (`OVERHEARD_PROMPT`: react like a friend who heard it too). With a search word too ("look up if she's right", `HEARD_SEARCH_WORDS`), the brain writes a 3–8 word query from the lines (`HEARD_QUERY_PROMPT`, ~0.5 s), then answers from the results and the lines (`HEARD_SEARCH_CONTEXT`). Nothing overheard lately: "I didn't catch anything just now."
 - **Logs:** asks are tagged `[heard]`, `[heard + search]`, `[heard (decided)]` (the check picked it, so the wording belongs in `HEARD_PHRASES`) and `[heard (nothing)]`.
 - **Measured (qwen3:4b-instruct, RTX 3060):** an answer from overheard lines starts ~0.5 s after the ask; it corrected "the Great Wall is visible from space" and named the friend it was answering.
@@ -455,4 +455,5 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-11-23 | AI checks one message at a time (YES/NO + reason) | The whole-list prompt flagged "pog" and missed a threat; per message was 34/34 |
 | 2026-12-10 | Voices with TitaNet-small on the CPU; unsure counts as me | No PyTorch, ~20 ms, best of three on short phrases; a refused "garbis stop" is worse than a friend's clip |
 | 2026-12-10 | Overheard lines in RAM only, 90 s | "Are you hearing this" needs the last minute, not a recording of the room |
+| 2026-12-11 | Overheard kept 10 min (RAM), referenced lines go in per turn, memory 20 exchanges | "Is that true?" / "what was I saying earlier?" / arguing with a callout need what he heard; still never on disk |
 | 2026-12-10 | One decide check on every question (locked in) | ~0.16 s on the RTX 3060, and one 4-way check misroutes less than two 2-way ones |
