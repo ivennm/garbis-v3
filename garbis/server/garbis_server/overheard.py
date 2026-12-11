@@ -73,9 +73,9 @@ def label(ln: Line) -> str:
     if ln.source == "desktop":
         return f"{ln.who} (on the call)" if ln.who and ln.who != "you" else "On the call / desktop audio"
     if ln.who == "you":
-        return "You (owner)"
+        return "Me"
     if ln.who is None:
-        return "Near the mic (you or someone with you)"
+        return "Near my mic (me or someone with me)"
     return f"{ln.who} (in the room)" if ln.who else "Someone else in the room"
 
 

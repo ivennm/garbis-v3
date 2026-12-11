@@ -38,7 +38,7 @@ from .longterm import spoken_fact
 from .overheard import Overheard, wants_heard, wants_heard_search
 from . import overheard as overheard_mod
 from .vad import SpeechEvent, SpeechSegmenter
-from .speech import drop_sir, has_sir, in_character, is_filler_question
+from .speech import drop_sir, has_sir, in_character, is_echo, is_filler_closer, is_filler_question, overlaps
 from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
@@ -252,6 +252,7 @@ class Turn:
         self.unaddressed = False      # a follow-up said without "garbis" (FOLLOWUP_MAX_CHAIN)
         self.check_for_me = False     # ...and it gets brain.for_me() first: was it said to him? (FOLLOWUP_CHECK)
         self.limit = 0                # most sentences to speak (0: the usual rules); constant watch comments: 2
+        self.avoid: list[str] = []    # constant watch: his recent comments; a sentence sharing 3 words is dropped
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
         self.started_at = time.monotonic()
@@ -1142,6 +1143,7 @@ class Garbis:
         window, logged as [callout]."""
         turn = self._start_turn(prompt, "mic", event=True, label="callout")
         turn.limit = config.WATCH_COMMENT_MAX_SENTENCES
+        turn.avoid = list(self.recent_comments)
         await asyncio.wait([turn.task])
         if turn.spoken:                                  # not in memory, so he'd repeat himself without this
             self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
@@ -1333,9 +1335,16 @@ class Garbis:
                         s = drop_sir(s)                       # "Got it, sir." -> "Got it." (not every reply)
                     else:
                         self._last_sir_turn = turn.id
-                if s and turn.fixed is None and kept and is_filler_question(s):
-                    log.info("Garbis: (dropped filler question %r)", s)
+                if s and turn.fixed is None and kept and (is_filler_question(s) or is_filler_closer(s)):
+                    log.info("Garbis: (dropped filler %r)", s)
                     continue                                  # "What's next?" after a reply asks nothing
+                if (s and not kept and turn.fixed is None and not (turn.vision or turn.search or turn.event)
+                        and turn.text and is_echo(s, turn.text)):
+                    log.info("Garbis: (dropped echo %r)", s)
+                    continue                                  # "bro said no." -> "Bro said no."
+                if s and turn.avoid and overlaps(s, turn.avoid):
+                    log.info("Garbis: (dropped repeat %r)", s)
+                    continue                                  # constant watch: "looting like a pro" again
                 if not s:
                     continue
                 if turn.filtered and not is_clean(s):

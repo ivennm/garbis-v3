@@ -90,7 +90,7 @@ def test_overheard_keeps_the_last_minute_and_labels_who():
     o.add("mic", "the moon is cheese", "Christy", at=now - 5)
     o.add("desktop", "no it isn't", "", at=now - 2)
     assert o.transcript(now).splitlines() == [
-        "You (owner): i think so",
+        "Me: i think so",
         "Christy (in the room): the moon is cheese",
         "On the call / desktop audio: no it isn't",
     ]

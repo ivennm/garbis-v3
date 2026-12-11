@@ -178,17 +178,61 @@ def is_filler_question(text: str) -> bool:
     return bool(_FILLER_QUESTION.match(text.strip()))
 
 
+def overlaps(text: str, said: list[str], n: int = 3) -> bool:
+    """Shares a run of n words with something already said: constant watch's "You're looting like a pro—..." came
+    back 8 times in one evening (2026-12-10) although its prompt listed the last five comments."""
+    def grams(s: str) -> set:
+        w = [x.replace("’", "'") for x in _WORD.findall(s.lower())]
+        return {tuple(w[i:i + n]) for i in range(len(w) - n + 1)}
+    mine = grams(text)
+    return any(mine & grams(s) for s in said)
+
+
 def has_sir(text: str) -> bool:
     return re.search(r"(?i)\bsir\b", text) is not None
 
 
 def drop_sir(text: str) -> str:
     """ "Got it, sir." -> "Got it." / "Sir, she's mad." -> "She's mad." / "Sir." -> "" (locked in mode said "sir" in
-    nearly every reply even when told not to; conversation.py keeps it in only now and then)."""
+    nearly every reply even when told not to; conversation.py keeps it in only now and then).
+    "You're sir." stays: there "sir" is the answer, and dropping it said "Correct. You're." (2026-12-10)."""
     if _SIR_ALONE.match(text):
         return ""
     lead = _SIR_LEAD.match(text)
     if lead:
         rest = text[lead.end():]
         text = lead.group(1) + rest[:1].upper() + rest[1:]
-    return _SIR_TAIL.sub("", text).strip()
+    return _SIR_TAIL.sub(lambda m: m.group(0) if _SIR_NAMED.search(m.string[:m.start()]) else "", text).strip()
+
+
+_SIR_NAMED = re.compile(r"(?i)\b(?:you're|you’re|you are|i'm|i’m|i am|are|am|is|call you|called|named)\s*$")
+
+
+# Tacked onto a reply that's already said its piece (2026-12-10: "I don't track screenshots. Ask again when you're
+# ready."): the Twitch rule's "ask again" leaked into everything. Dropped like is_filler_question.
+_FILLER_CLOSER = re.compile(
+    r"(?i)^(?:ask (?:me )?again (?:when|once|if) you(?:'re|’re| are) ready|ready when you are|"
+    r"(?:just )?let me know(?: if you need anything)?|i'?m here(?: if you need me)?)(?:,?\s+sir)?\s*[.!]?$")
+
+
+def is_filler_closer(text: str) -> bool:
+    return bool(_FILLER_CLOSER.match(text.strip()))
+
+
+_WORD = re.compile(r"[a-z0-9]+(?:['’][a-z]+)?")
+_ECHO_SKIP = {"sir", "oh", "ah", "yeah", "yes", "well", "so", "okay", "ok", "right", "the", "a", "an", "again"}
+_GREETING = re.compile(r"(?i)^\W*(?:hey|hi|hello|yo|sup|morning|bye|goodbye|goodnight|night|see you|later|"
+                       r"good (?:morning|night|evening))\b")
+_ASKS_TO_SAY = re.compile(r"(?i)\b(?:say|repeat|tell|spell|read)\b")
+
+
+def is_echo(reply: str, heard: str) -> bool:
+    """The reply's first sentence only parrots what I just said (locked in, 2026-12-10 logs): "fine." -> "Fine.",
+    "bro said no." -> "Bro said no.", "oh you brought." -> "Oh, you brought.", "this is the rando" -> "Rando?".
+    Not for a question (its answer can reuse my words: "red or blue?" -> "Blue."), a greeting, or "say X"."""
+    if "?" in heard or re.search(r"(?i)\bor\b", heard) or _GREETING.match(heard) or _ASKS_TO_SAY.search(heard):
+        return False
+    words = [w.replace("’", "'") for w in _WORD.findall(reply.lower())]
+    mine = {w.replace("’", "'") for w in _WORD.findall(heard.lower())}
+    content = [w for w in words if w not in _ECHO_SKIP]
+    return bool(content) and len(words) <= 5 and all(w in mine for w in content)

@@ -571,10 +571,14 @@ VISION_SYSTEM = ("You are Garbis, a cute little robot assistant. The attached im
                  "Master Leader Sama's screen, so you CAN see it. Answer their question about it in one short spoken "
                  "sentence. Be playful (a beep now and then is fine), but only mention things that are "
                  "actually on the screen. Never offer to search or do anything else.")
-VISION_SYSTEM_LOCKED = ("You are Garbis, a capable robot assistant. The attached image is a live screenshot of your "
-                        "owner's screen, so you CAN see it. Call him 'sir'. Answer his question about it in one short "
-                        "spoken sentence. Calm and focused, no robot sounds, and only mention things "
-                        "that are actually on the screen. Never offer to search or do anything else.")
+# 2026-12-10 logs: told "Call him 'sir'", nearly every look came out "Let me see. Sir, you're looking at..." (and once
+# "sir's pig"); "a capable robot assistant" came back as "I am merely a capable robot assistant". "sir" now comes
+# from the talking model only (now and then, conversation.SIR_EVERY_TURNS).
+VISION_SYSTEM_LOCKED = ("You are Garbis. The attached image is a live screenshot of my screen, so you CAN see it. "
+                        "Answer my question about it in one short spoken sentence, talking to me as 'you', the way a "
+                        "friend glancing at my screen would. Don't call me anything and don't talk about yourself. "
+                        "Calm and focused, no robot sounds, and only mention things that are actually on the screen. "
+                        "Never offer to search or do anything else.")
 # "...would you like me to search for more information?" "yes please." -> "I found a video: Harley is a person"
 # (2026-12-10): the talking model answered the yes and made up a search it never did.
 VISION_SYSTEMS = {"low": VISION_SYSTEM, "high": VISION_SYSTEM_LOCKED}
@@ -769,8 +773,9 @@ OVERHEARD_PROMPT = (
     "me or on my call (and me), NOT talking to you; whisper wrote it down, so words may be misheard:]\n"
     "{heard}\n[End of what was overheard.]\n\n{question}\n\n"
     "[You heard it too. React like a friend sitting next to me: give your own take on what was said (is it "
-    "right, wrong, funny, wild?) in one or two short spoken sentences, and say who you mean (her, him, the person "
-    "on the call). Don't just repeat it back, and don't ask me what I think.]"
+    "right, wrong, funny?) in one or two short spoken sentences. Talk about people the way I would (him, her, your "
+    "friend), not as labels like 'the person on the call'. Don't quote what was said or repeat it back, and don't "
+    "ask me what I think.]"
 )
 HEARD_SEARCH_CONTEXT = (
     "[Today is {date}. Here's what was said around me just now, oldest first (other people, not to you; words "
@@ -980,7 +985,7 @@ CALLOUT_RANK = {
 }
 CALLOUT_LINES = {                  # regular = beep boop, locked in = calm butler; {name} = a teammate
     ("damage", 1): {"low": ["Taking damage, get cover!", "You're getting hit, beep, find cover!"],
-                    "high": ["Taking damage. Get to cover.", "You're under fire. Cover."]},
+                    "high": ["Taking damage. Get to cover.", "You're under fire. Find cover."]},
     ("shield", 1): {"low": ["Shield's gone!", "Your shield just broke, boop!"],
                     "high": ["Shield's down.", "Your shield's broken."]},
     ("health", 1): {"low": ["You're low, heal up!", "Low health, beep, heal!"],
