@@ -21,6 +21,7 @@ import time
 from typing import Callable
 
 from . import config
+from .callouts import Callouts, Hud, best, line_for
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +63,11 @@ class Watcher:
         self.next_filler_at = 0.0
         self.fight_streak = 0
         self._warned = False
+        self.menu_streak = 0
+        self.callouts = Callouts()        # phase 5: HUD reads -> danger callouts (on_hud)
+        self.pending: list = []           # callouts.Event waiting for a moment to be said
+        self._last_callout = ""
+        self._speaking_callout = False
 
     async def run(self):
         while True:
@@ -98,14 +104,22 @@ class Watcher:
         self.last_look = now
         image = await asyncio.to_thread(shrink, shot)
         t = time.monotonic()
-        state, line = parse_scene(await g.brain.scene(image))
+        raw = await g.brain.scene(image)
+        if not raw:
+            return                                               # a screen question had the vision model: next time
+        state, line = parse_scene(raw)
         log.info("watch: %s | %s (%.2f s)", state, line, time.monotonic() - t)
         await self.on_scene(state, line)
+        if g.brain.vision_due() and self._free():
+            await g.brain.refresh_vision()                       # quiet moment: planned reload, not a crash
 
     async def on_scene(self, state: str, line: str):
         g = self.garbis
         now = time.monotonic()
         prev, self.state, self.line = self.state, state, line
+        self.menu_streak = self.menu_streak + 1 if state == "MENU" else 0
+        if state in ("WIN", "DEAD") or self.menu_streak == 2:
+            self.callouts.reset()          # match over / really in the lobby (one MENU look can be the in-game map)
         if state == "FIGHT":
             self.fight_streak += 1
             g.chatty_busy_at = now
@@ -127,16 +141,59 @@ class Watcher:
         if time.monotonic() < g.watch_quiet_until:
             return
         wait_until = time.monotonic() + (config.WATCH_EVENT_WAIT_S if event else 0)
-        while not self._free():
+        while not self._free(lull=not event):
             if time.monotonic() >= wait_until:
                 return                                            # stale (an event) / not now (filler: next look)
             await asyncio.sleep(0.25)
         self.next_filler_at = time.monotonic() + self._gap()
-        await g.watch_comment(prompt.replace("{scene}", line or "a game"))
+        scene = line or "a game"
+        squad = g.voices.squad() if getattr(g, "voices", None) is not None else []
+        if squad:                                                 # phase 8: friends he recognised on the call
+            scene += f" (my squad on the call: {', '.join(squad)})"
+        prompt = prompt.replace("{scene}", scene)
+        recent = getattr(g, "recent_comments", [])
+        if recent:                                                # "looting like a pro" three times in one match
+            prompt = prompt.rstrip("]") + config.WATCH_NO_REPEAT.format(said=" / ".join(recent)) + "]"
+        await g.watch_comment(prompt)
 
-    def _free(self) -> bool:
+    async def on_hud(self, hud: Hud):
+        """A HUD read (phase 3's reader, every ~0.5-1 s): danger callouts right away, pre-written, no LLM. They skip
+        the filler cooldown; "garbis, quiet" still silences them; never over me or over his answer to me."""
+        g = self.garbis
+        if not g.switches.get("constant_watch") or self.state == "MENU":
+            return
+        self.pending += self.callouts.update(hud)
+        if self._speaking_callout or not self.pending:
+            return
+        self._speaking_callout = True
+        try:
+            wait_until = time.monotonic() + config.CALLOUT_WAIT_S
+            while not self._free(callout=True):
+                if time.monotonic() >= wait_until:
+                    break
+                await asyncio.sleep(0.05)
+            while self.pending:
+                now = time.monotonic()
+                event = best(self.pending, now)
+                burst, self.pending = self.pending, []
+                if event is None or not self._free(callout=True) or now < g.watch_quiet_until:
+                    return                                        # stale, or I'm talking: old news, dropped
+                for e in burst:                                   # merged into the one that matters most
+                    self.callouts.mark_said(e)
+                line = line_for(event, g.brain.mode, self._last_callout)
+                self._last_callout = line
+                await g.callout(line)                             # newer events piled up meanwhile: loop
+        finally:
+            self._speaking_callout = False
+
+    def _free(self, callout: bool = False, lull: bool = False) -> bool:
         g = self.garbis
         now = time.monotonic()
+        if callout:                                              # danger: no gaps, only never over me / him
+            return (self.has_app() and g.turn is None and not g.mic_speaking and g.mode_status == "ready"
+                    and not (g.voices is not None and g.voices.learning is not None))
+        if lull and now - getattr(g, "last_talk_at", -1e9) < config.WATCH_LULL_S:
+            return False                  # filler waits for a lull, not a 1 s gap between my callouts to friends
         return (self.has_app() and g.turn is None and not g.mic_speaking and g.mode_status == "ready"
                 and now - g.last_turn_end >= config.ANNOUNCE_GAP_S and now >= g.hold_until
                 and now >= g.followup_until                      # mid-conversation: it's my turn to talk

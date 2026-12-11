@@ -75,6 +75,8 @@ class FakeBrain:
         self.sentence_delay = 0.0
         self.chime = False                            # answer to should_chime_in()
         self.chime_asked: list[str] = []
+        self.for_me_answer = True                     # answer to for_me() (follow-up said without "garbis")
+        self.for_me_asked: list[tuple[str, str]] = []  # (text, his last reply)
         self.images: list[bytes | None] = []          # image passed to each stream_sentences call
         self.texts: list[str] = []                    # text passed to each stream_sentences call
         self.contexts: list[str] = []                 # context passed to each stream_sentences call
@@ -97,6 +99,8 @@ class FakeBrain:
         self.longterm_answer = ("game", "My favorite game is Fortnite")   # what longterm_fact() writes
         self.longterm_numbers: list[int] = [1]        # what longterm_match() picks
         self.longterm_asks: list[str] = []
+        self.refresh_due = False                      # vision_due(): time for a planned vision reload
+        self.refreshed = 0
         self.fits = True                              # vision_fits(): talking + vision model loaded together
         self.scenes: list[str] = []                   # what scene() answers, in order
         self.scene_images: list[bytes] = []
@@ -159,12 +163,24 @@ class FakeBrain:
         await asyncio.sleep(0)
         return self.chime
 
+    async def for_me(self, text, source, said):
+        self.for_me_asked.append((text, said))
+        await asyncio.sleep(0)
+        return self.for_me_answer
+
     async def restore(self):
         self.restored += 1
 
     def remember(self, text, source, said):
         self.remembered.append((text, source, said))
         return False
+
+    def vision_due(self):
+        return self.refresh_due
+
+    async def refresh_vision(self):
+        self.refreshed += 1
+        self.refresh_due = False
 
     def vision_fits(self):
         return self.fits
@@ -230,6 +246,7 @@ class FakeVoices:
         self.learned: list[str] = []                  # phrases given to learn_from
         self.learn_after = 2                          # phrases needed to learn a voice
         self.forgotten: list[str] = []
+        self.heard: list[str] = []                    # names note_heard() got (friends on the call)
         self.ready = True
 
     @property
@@ -252,11 +269,16 @@ class FakeVoices:
         await asyncio.sleep(0)
         return self.who.get(audio, Who(config.OWNER, 0.8, 0.8, 2.0))
 
-    def start_learning(self, display=""):
+    def start_learning(self, display="", source="mic"):
         from garbis_server import config
         from garbis_server.voices import Learning
-        self.learning = Learning(config.OWNER if not display else display.lower(), display or config.OWNER)
+        self.learning = Learning(config.OWNER if not display else display.lower(), display or config.OWNER,
+                                 source=source)
         return self.learning
+
+    def note_heard(self, who):
+        if who is not None and who.name and not who.owner:
+            self.heard.append(who.name)
 
     async def learn_from(self, audio):
         self.learned.append(audio)

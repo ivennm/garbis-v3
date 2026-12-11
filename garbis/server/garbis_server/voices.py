@@ -48,6 +48,7 @@ class Learning:
     prints: list = field(default_factory=list)
     seconds: float = 0.0
     started: float = field(default_factory=time.monotonic)
+    source: str = "mic"  # "desktop": learning a friend from the call (phase 8)
 
     @property
     def done(self) -> bool:
@@ -65,6 +66,7 @@ class Voices:
         self.extractor = None
         self.people: dict[str, dict] = {}       # key -> {"name": display, "prints": [[...], ...]}
         self.learning: Optional[Learning] = None
+        self.heard_at: dict[str, float] = {}    # key -> monotonic: friends recognised on the call (squad())
 
     # ---- setup ----
     def load(self):
@@ -130,17 +132,49 @@ class Voices:
         return self.people.get(who.name, {}).get("name", who.name)
 
     # ---- learning ----
-    def start_learning(self, display: str = "") -> Learning:
+    def start_learning(self, display: str = "", source: str = "mic") -> Learning:
         key = config.OWNER if not display else display.lower()
-        self.learning = Learning(key, display or config.OWNER)
+        self.learning = Learning(key, display or config.OWNER, source=source)
         return self.learning
+
+    # ---- who's on the call (phase 8) ----
+    def note_heard(self, who: Optional[Who]):
+        """A phrase from desktop audio in a friend's voice: they're on the call now."""
+        if who is not None and who.name and not who.owner:
+            self.heard_at[who.name] = time.monotonic()
+
+    def squad(self, window: float = config.SQUAD_WINDOW_S) -> list[str]:
+        """Friends heard on the call lately, most recent first (display names)."""
+        now = time.monotonic()
+        recent = sorted(((t, k) for k, t in self.heard_at.items() if now - t <= window and k in self.people),
+                        reverse=True)
+        return [self.people[k]["name"] for _, k in recent]
+
+    def _fits(self, lr: Learning, emb: np.ndarray) -> bool:
+        """Learning from the call: skip a phrase that's someone he knows, or (after two) unlike the rest."""
+        for key, person in self.people.items():
+            if key == lr.name:
+                continue
+            if max(float(np.dot(emb, np.asarray(p, dtype=np.float32))) for p in person["prints"]) >= config.VOICE_MATCH:
+                log.info("voices: skipped a call phrase: sounds like %s", person["name"])
+                return False
+        if len(lr.prints) >= 2:
+            mean = np.mean(lr.prints, axis=0)
+            same = float(np.dot(emb, mean / (np.linalg.norm(mean) or 1.0)))
+            if same < config.VOICE_LEARN_SAME:
+                log.info("voices: skipped a call phrase: a different voice (%.2f)", same)
+                return False
+        return True
 
     async def learn_from(self, audio) -> bool:
         """Adds one phrase to the voice being learned. True once there's enough (then it's saved)."""
         lr = self.learning
         if lr is None or not self.ready or not isinstance(audio, np.ndarray) or len(audio) < RATE // 2:
             return False
-        lr.prints.append(await asyncio.to_thread(self.embed, audio))
+        emb = await asyncio.to_thread(self.embed, audio)
+        if lr.source == "desktop" and not self._fits(lr, emb):
+            return False
+        lr.prints.append(emb)
         lr.seconds += len(audio) / RATE
         if not lr.done:
             return False

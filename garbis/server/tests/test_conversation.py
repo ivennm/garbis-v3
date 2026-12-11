@@ -111,7 +111,7 @@ async def test_followups_without_his_name_run_out():
     g, app, brain, _ = make_garbis(FakeBrain(replies=["Okay."]))
     await hear(g, "hey garbis hi")
     await idle(g)
-    for text in ("he's really fast", "i joined with two accounts"):      # FOLLOWUP_MAX_CHAIN = 2
+    for text in ("he's really fast", "i joined with two accounts", "and the third", "and a fourth"):  # MAX_CHAIN 4
         await hear(g, text)
         await idle(g)
         assert app.heard()[-1] == (text, "followup")
@@ -123,6 +123,65 @@ async def test_followups_without_his_name_run_out():
     await hear(g, "and why is that")
     await idle(g)
     assert app.heard()[-1] == ("and why is that", "followup")
+
+
+async def test_followup_not_said_to_him_gets_no_reply():
+    # 2026-12-10 logs: "this is the rando." -> "Rando? I didn't catch that."
+    g, app, brain, _ = make_garbis(FakeBrain(replies=["Got it, sir."]))
+    await hear(g, "hey garbis hi")
+    await idle(g)
+    brain.for_me_answer = False
+    await hear(g, "this is the rando")
+    await idle(g)
+    assert brain.for_me_asked == [("this is the rando", "Got it, sir.")]
+    assert len(brain.remembered) == 1                       # no reply, nothing remembered
+    assert [s["text"] for s in app.of("say")] == ["Got it, sir."]
+    assert "this is the rando" in g.overheard.transcript()  # "garbis, did you hear that?" still works
+
+
+async def test_followup_said_to_him_is_answered_after_the_check():
+    g, app, brain, _ = make_garbis(FakeBrain(replies=["Ten."]))
+    await hear(g, "hey garbis what's five plus five")
+    await idle(g)
+    await hear(g, "and times two")
+    await idle(g)
+    assert brain.for_me_asked == [("and times two", "Ten.")]
+    assert len(brain.remembered) == 2
+
+
+async def test_followup_check_failure_still_answers():
+    g, app, brain, _ = make_garbis(FakeBrain(replies=["Ten."]))
+    await hear(g, "hey garbis hi")
+    await idle(g)
+
+    async def broken(*a):
+        raise RuntimeError("ollama down")
+    brain.for_me = broken
+    await hear(g, "and times two")
+    await idle(g)
+    assert len(brain.remembered) == 2
+
+
+async def test_followup_to_a_friend_by_name_is_ignored_without_asking():
+    g, app, brain, _ = make_garbis()
+    await hear(g, "hey garbis hi")
+    await idle(g)
+    await hear(g, "kristi, what are you doing?")
+    await idle(g)
+    assert app.heard()[-1] == ("kristi, what are you doing?", "ignored")
+    assert brain.for_me_asked == []
+
+
+async def test_praise_in_followup_gets_no_reply():
+    # 2026-12-10 logs: "good job." -> "Got it." / "dig it." -> "Let's move on."
+    g, app, brain, _ = make_garbis(FakeBrain(replies=["Done."]))
+    await hear(g, "hey garbis hi")
+    await idle(g)
+    for text in ("good job.", "dig it."):
+        await hear(g, text)
+        await idle(g)
+        assert app.heard()[-1] == (text, "ignored")
+    assert len(brain.remembered) == 1
 
 
 async def test_stop_while_talking_ends_the_conversation():
@@ -626,12 +685,13 @@ async def test_failed_thank_you_stays_quiet():
 async def test_routed_look_without_the_exact_phrase():
     brain = FakeBrain(replies=["That's a giant frog."])
     brain.route_answer = "LOOK"
+    brain.chime = True
     g, app, _, voice = make_garbis(brain)
     app.screen = JPEG
     await hear(g, "wow garbis whats that guy doing over there")    # "garbis" mid-sentence
     await idle(g)
     assert brain.routed == ["wow garbis whats that guy doing over there"]
-    assert brain.chime_asked == []                       # clearly meant for him: no chime-in check
+    assert brain.chime_asked == ["wow garbis whats that guy doing over there"]   # butt in? first (2026-12-10)
     assert app.heard() == [("wow garbis whats that guy doing over there", "look")]
     assert brain.images == [JPEG] and "That's a giant frog." in voice.spoken
 
@@ -676,12 +736,14 @@ async def test_every_question_gets_the_decide_check_but_greetings_dont():
     assert brain.images == [None, None]
 
 
-async def test_routed_mention_that_is_just_an_answer_still_asks_to_chime_in():
+async def test_mention_said_to_someone_else_is_never_routed():
+    # 2026-12-10 logs: "if i have three garbis running at the same time" (to a friend) -> a screen look
     g, app, brain, voice = make_garbis()
+    brain.route_answer = "LOOK"
     await hear(g, "i told my friend garbis would love that song honestly")
     await idle(g)
-    assert brain.routed and brain.chime_asked            # ANSWER -> the normal chime-in check decides
-    assert app.of("say") == []                           # FakeBrain.chime is False: stays quiet
+    assert brain.chime_asked and not brain.routed         # FakeBrain.chime is False: stays quiet, no look
+    assert app.of("say") == [] and brain.images == []
 
 
 async def test_routing_failure_just_answers():
@@ -966,3 +1028,29 @@ def test_how_long_is_not_a_long_ask():
     from garbis_server.conversation import wants_long
     assert not wants_long("how long is a fortnite match?")
     assert wants_long("now make a really long one")
+
+
+async def test_question_by_name_while_he_talks_is_answered_after():
+    # 2026-12-10 logs: "how did we do garbis?" said while he finished "Got 'em." was dropped
+    brain = FakeBrain(replies=["One.", "Two."])
+    g, app, _, voice = make_garbis(brain, FakeApp(play_time=0.05))
+    await hear(g, "hey garbis count to two")
+    await until(lambda: g.turn is not None and g.turn.spoken)
+    await hear(g, "how did we do garbis?")
+    assert app.heard()[-1] == ("how did we do garbis?", "queued")
+    await until(lambda: len(brain.remembered) == 2, timeout=3)
+    assert brain.remembered[1][0] == "how did we do garbis?"
+
+
+async def test_remark_while_he_talks_is_still_ignored_and_stop_drops_the_queue():
+    brain = FakeBrain(replies=[f"Sentence {i}." for i in range(6)])
+    g, app, _, voice = make_garbis(brain, FakeApp(play_time=0.05))
+    await hear(g, "hey garbis tell me a story")
+    await until(lambda: g.turn is not None and g.turn.spoken)
+    await hear(g, "they are dead")
+    assert app.heard()[-1] == ("they are dead", "ignored")
+    await hear(g, "hey garbis what's two plus two")
+    await hear(g, "stop")
+    await idle(g)
+    await asyncio.sleep(0.1)
+    assert len(brain.remembered) == 1

@@ -243,3 +243,45 @@ async def test_chatty_makes_the_followup_window_longer():
     await idle(g)
     window = g.followup_until - g.last_turn_end
     assert window == pytest.approx(config.FOLLOWUP_SECONDS * config.CHATTY_FOLLOWUP_X)
+
+
+async def test_filler_waits_for_a_lull_in_talking():
+    # 2026-12-10: "You holding a balloon?" landed between my callouts to a friend mid-fight
+    g, app, brain, voice, w = await watching()
+    g.last_talk_at = time.monotonic()                        # someone just talked (mic or call)
+    await w.comment(config.WATCH_COMMENT_PROMPT, "looting")
+    await asyncio.sleep(0.05)
+    assert voice.spoken == []
+    g.last_talk_at = time.monotonic() - config.WATCH_LULL_S - 1
+    await w.comment(config.WATCH_COMMENT_PROMPT, "looting")
+    await idle(g)
+    assert voice.spoken == ["Nice one."]
+
+
+async def test_events_dont_wait_for_a_lull():
+    g, app, brain, voice, w = await watching()
+    g.last_talk_at = time.monotonic()
+    await w.comment(config.WATCH_EVENT_PROMPTS["WIN"], "victory royale", event=True)
+    await idle(g)
+    assert voice.spoken == ["Nice one."]
+
+
+async def test_comments_dont_repeat_earlier_ones():
+    g, app, brain, voice, w = await watching()
+    g.last_talk_at = -1e9
+    await w.comment(config.WATCH_COMMENT_PROMPT, "looting")
+    await idle(g)
+    assert g.recent_comments == ["Nice one."]
+    g.last_turn_end = -1e9                                   # past the gap after his last line
+    await w.comment(config.WATCH_COMMENT_PROMPT, "looting")
+    await idle(g)
+    assert "You already said: Nice one." in brain.texts[-1]
+
+
+async def test_watch_reloads_vision_at_a_quiet_moment():
+    g, app, brain, voice, w = await watching()
+    brain.refresh_due = True
+    g.last_turn_end = -1e9
+    w.last_look, w.next_filler_at = -1e9, time.monotonic() + 600     # a look, no comment due
+    await w.tick()
+    assert brain.refreshed == 1

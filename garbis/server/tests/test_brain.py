@@ -159,3 +159,64 @@ def test_unknown_size_never_counts_as_fitting(monkeypatch):
     b = brain(client)
     asyncio.run(b.only_loaded("other:1b"))
     assert client.unloaded == ["mystery:3b"]
+
+
+def test_one_image_at_a_time_on_the_vision_model():
+    # 2026-12-10: a scene look still running when a screen question started crashed the vision runner on the 3060
+    class Slow(FakeOllama):
+        def __init__(self):
+            super().__init__()
+            self.running = self.most = 0
+
+        async def chat(self, model, messages, stream=False, **kw):
+            self.running += 1
+            self.most = max(self.most, self.running)
+            await asyncio.sleep(0.05)
+            self.running -= 1
+            return await super().chat(model, messages, stream=stream, **kw)
+
+    async def run():
+        client = Slow()
+        b = brain(client, mode="high")
+
+        async def ask():
+            return [s async for s in b.stream_sentences("what's that", "mic", image=b"jpg")]
+
+        look = asyncio.ensure_future(b.scene(b"jpg"))          # constant watch looks first...
+        await asyncio.sleep(0.01)
+        answer = await ask()                                   # ...the question waits for it
+        assert await look == "ok" and answer == ["I see a panda."]
+        question = asyncio.ensure_future(ask())
+        await asyncio.sleep(0.01)
+        assert await b.scene(b"jpg") == ""                     # a look during a question is skipped
+        await question
+        return client.most
+
+    assert asyncio.run(run()) == 1
+
+
+def test_vision_model_is_reloaded_after_enough_images(monkeypatch):
+    monkeypatch.setattr(config, "VISION_REFRESH_EVERY", 3)
+
+    async def run():
+        client = FakeOllama()
+        b = brain(client, mode="high")
+        for _ in range(2):
+            await b.scene(b"jpg")
+        assert not b.vision_due()
+        [s async for s in b.stream_sentences("what's that", "mic", image=b"jpg")]   # questions count too
+        assert b.vision_due()
+        await b.refresh_vision()
+        vision = config.VISION_MODEL if ":" in config.VISION_MODEL else config.VISION_MODEL + ":latest"
+        return b, client, vision
+
+    b, client, vision = asyncio.run(run())
+    assert client.unloaded == [vision] and vision in client.loaded       # unloaded, then loaded again
+    assert b.images_seen == 0 and not b.vision_due()
+
+
+def test_vision_refresh_can_be_off(monkeypatch):
+    monkeypatch.setattr(config, "VISION_REFRESH_EVERY", 0)
+    b = brain(FakeOllama(), mode="high")
+    b.images_seen = 1000
+    assert not b.vision_due()

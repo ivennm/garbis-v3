@@ -365,3 +365,84 @@ def test_voices_identify_and_learn(tmp_path, monkeypatch):
     saved.load()
     assert sorted(saved.people) == ["christy", config.OWNER]
     assert v.forget("Christy") and not v.forget("Nobody")
+
+
+# ---- teammates on the call (2026-12-10, BIG_UPDATE_PLAN.md §4, phase 8) ----
+@pytest.mark.parametrize("text, want", [
+    ("garbis learn christy's voice from the call", True),
+    ("garbis learn sam's voice on discord", True),
+    ("garbis learn christy's voice", False),
+])
+def test_voice_from_call(text, want):
+    from garbis_server.commands import voice_from_call
+    assert voice_from_call(text) is want
+    assert voice_command(text)[0] == "voice_learn"
+
+
+async def test_learn_a_friend_from_the_call(monkeypatch):
+    monkeypatch.setattr(config, "DESKTOP_TAIL_S", 0.0)       # his own echo window, right after a reply
+    voices = FakeVoices()
+    g, app, brain, voice = make_garbis(voices=voices)
+    await hear(g, "garbis learn christy's voice from the call")
+    await idle(g)
+    assert voices.learning.source == "desktop"
+    assert voice.spoken == [config.VOICE_LEARN_CALL_LINES["low"].format(name="Christy")]
+    await hear(g, "hey garbis hi")                           # my mic still works normally meanwhile
+    await idle(g)
+    assert brain.texts == ["hey garbis hi"]
+    await hear(g, "so i was thinking we land at the docks", source="desktop")
+    await hear(g, "and then rotate north before the storm", source="desktop")
+    await idle(g)
+    assert voices.learned == ["so i was thinking we land at the docks", "and then rotate north before the storm"]
+    assert voice.spoken[-1] == config.VOICE_LEARNED_LINE.format(who="Christy's voice")
+
+
+async def test_stop_on_my_mic_cancels_learning_from_the_call():
+    voices = FakeVoices()
+    g, app, brain, voice = make_garbis(voices=voices)
+    await hear(g, "garbis learn christy's voice from the call")
+    await idle(g)
+    await hear(g, "garbis stop")
+    await idle(g)
+    assert voices.learning is None
+
+
+async def test_a_friend_on_the_call_is_named_for_the_brain():
+    voices = FakeVoices()
+    voices.people["christy"] = {"name": "Christy", "prints": [[1.0]]}
+    voices.who["hey garbis what's up"] = friend()
+    g, app, brain, voice = make_garbis(voices=voices)
+    await hear(g, "hey garbis what's up", source="desktop")
+    await idle(g)
+    assert brain.sources[-1] == "desktop:Christy"
+    assert voices.heard == ["christy"]
+    assert tag("hi", "desktop:Christy") == "[guest: Christy] hi"
+
+
+def test_learning_from_the_call_skips_other_voices(tmp_path, monkeypatch):
+    v = Voices(path=tmp_path / "voices.json", model=tmp_path / "missing.onnx")
+    v.extractor = object()
+    monkeypatch.setattr(config, "VOICE_LEARN_S", 3.0)
+    vec = {1: np.array([1.0, 0, 0], np.float32), 2: np.array([0, 1.0, 0], np.float32),
+           3: np.array([0, 0, 1.0], np.float32)}
+    monkeypatch.setattr(v, "embed", lambda audio: vec[int(audio[0])])
+    v.people[config.OWNER] = {"name": config.OWNER, "prints": [vec[1].tolist()]}
+    me, christy, sam = (np.full(16000, n, np.float32) for n in (1, 2, 3))
+
+    async def run():
+        v.start_learning("Christy", "desktop")
+        assert not await v.learn_from(me)                   # sounds like me: skipped
+        assert not await v.learn_from(christy)
+        assert not await v.learn_from(christy)
+        assert not await v.learn_from(sam)                  # unlike the first two: skipped
+        assert v.learning.seconds == 2.0
+        return await v.learn_from(christy)
+
+    assert asyncio.run(run())
+    who = asyncio.run(v.identify(christy))
+    assert who.name == "christy"
+    v.note_heard(who)
+    v.note_heard(Who(config.OWNER, 0.9, 0.9, 2.0))          # me: not a teammate
+    assert v.squad() == ["Christy"]
+    v.heard_at["christy"] -= config.SQUAD_WINDOW_S + 1
+    assert v.squad() == []

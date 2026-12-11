@@ -7,6 +7,7 @@ modes and a cache-friendly prompt (ARCHITECTURE.md §7-8):
 The system prompt never changes within a mode and memory is append-only, so Ollama only
 has to read the new message each turn (0.3 s to first word instead of 2.4 s).
 """
+import asyncio
 import base64
 import json
 import logging
@@ -27,6 +28,8 @@ def tag(text: str, source: str) -> str:
     voices.py): someone else talking into my mic."""
     if source == "desktop":
         return config.GUEST_TAG + text
+    if source.startswith("desktop:"):                  # a friend on the call he knows by voice (phase 8)
+        return f"[guest: {source.partition(':')[2]}] {text}"
     if source.startswith("room"):
         name = source.partition(":")[2]
         return f"[in the room: {name}] {text}" if name else f"[in the room] {text}"
@@ -41,6 +44,10 @@ class Brain:
         self.client = client or ollama.AsyncClient(host=config.OLLAMA_HOST)
         self.vision_used = False          # the vision model was loaded for a look; restore() undoes it
         self.vram_gb = dict(config.MODEL_VRAM_GB)    # model -> GB on the GPU, updated from `ollama ps`
+        # One image at a time on the vision model (2026-12-10): a constant-watch look still running when a screen
+        # question started crashed Ollama's vision runner on the 3060 ("model runner has unexpectedly stopped").
+        self.vision_lock = asyncio.Lock()
+        self.images_seen = 0              # images since the vision model was last (re)loaded (refresh_vision)
 
     @property
     def spec(self) -> dict:
@@ -113,14 +120,38 @@ class Brain:
 
     async def scene(self, image: bytes) -> str:
         """Constant watch (watch.py): "STATE | what's happening" for a JPEG of the screen. Its own short prompt,
-        no memory; nothing is remembered."""
-        await self.only_loaded(config.VISION_MODEL)      # keeps the talking model (vision_fits)
-        reply = await self.client.chat(
-            model=config.VISION_MODEL, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
-            messages=[{"role": "user", "content": config.SCENE_PROMPT, "images": [base64.b64encode(image).decode()]}],
-            options=dict(config.VISION_OPTIONS, num_predict=30, temperature=0.2),
-        )
+        no memory; nothing is remembered. "" when a screen question has the vision model (skipped, never waits)."""
+        if self.vision_lock.locked():
+            return ""
+        async with self.vision_lock:
+            self.images_seen += 1
+            await self.only_loaded(config.VISION_MODEL)      # keeps the talking model (vision_fits)
+            reply = await self.client.chat(
+                model=config.VISION_MODEL, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
+                messages=[{"role": "user", "content": config.SCENE_PROMPT,
+                           "images": [base64.b64encode(image).decode()]}],
+                options=dict(config.VISION_OPTIONS, num_predict=30, temperature=0.2),
+            )
         return reply["message"]["content"]
+
+    def vision_due(self) -> bool:
+        return 0 < config.VISION_REFRESH_EVERY <= self.images_seen
+
+    async def refresh_vision(self):
+        """Reloads the vision model (2026-12-10): during constant watch Ollama's vision runner on the 3060 died
+        about every 15 minutes (~60-90 looks), "model runner has unexpectedly stopped". A planned reload between
+        looks (~5 s, nothing waits on it but a screen question) instead of a crash. Holds the vision lock, so no
+        look or screen question runs meanwhile. Best effort."""
+        async with self.vision_lock:
+            try:
+                await self.client.generate(model=config.VISION_MODEL, prompt="", keep_alive=0)
+                await self.client.generate(model=config.VISION_MODEL, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
+                                           options={"num_ctx": config.VISION_OPTIONS["num_ctx"],
+                                                    "num_gpu": config.OLLAMA_NUM_GPU})
+                log.info("brain: vision model reloaded after %d images", self.images_seen)
+            except Exception as e:
+                log.warning("brain: vision reload failed (%s)", e)
+            self.images_seen = 0
 
     async def warmup(self):
         """Loads the current model into video memory (an empty generate), alone."""
@@ -158,6 +189,17 @@ class Brain:
         reply = await self.client.chat(
             model=self.model, messages=messages, stream=False, think=False,
             keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.2),
+        )
+        return reply["message"]["content"].strip().upper().startswith("YES")
+
+    async def for_me(self, text: str, source: str, said: str) -> bool:
+        """A follow-up said without "garbis" (2026-12-10): was it said to him, or to a friend? `said` is his last
+        reply (config.FOLLOWUP_CHECK). Same prefix as a real turn, so the cache holds (~0.13 s)."""
+        prompt = config.FOLLOWUP_CHECK.replace("{said}", " ".join(said.split())[:300])
+        messages = self._history() + [{"role": "user", "content": tag(text, source) + prompt}]
+        reply = await self.client.chat(
+            model=self.model, messages=messages, stream=False, think=False,
+            keep_alive=config.OLLAMA_KEEP_ALIVE, options=self._options(num_predict=3, temperature=0.0),
         )
         return reply["message"]["content"].strip().upper().startswith("YES")
 
@@ -271,6 +313,16 @@ class Brain:
         """With `image` (a JPEG of the screen), the vision model answers instead; call restore() afterwards."""
         # Cancelling the task that iterates this closes the HTTP stream,
         # which makes Ollama stop generating immediately.
+        if image is not None:
+            async with self.vision_lock:                  # waits for a scene look in flight (~1.2 s at most)
+                self.images_seen += 1
+                async for sentence in self._stream(text, source, image, context, long):
+                    yield sentence
+            return
+        async for sentence in self._stream(text, source, image, context, long):
+            yield sentence
+
+    async def _stream(self, text: str, source: str, image: bytes | None, context: str, long: bool):
         if image is None:
             model, messages, options = self.model, self.messages(text, source, context, long), self._options()
         else:

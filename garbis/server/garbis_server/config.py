@@ -94,7 +94,24 @@ FIXED_FOLLOWUP_S = 3           # after a fixed line ("Clip made!", "Done."): the
 # fast", "oh no", "oh he's talking about someone") got answered one after another, and "garbis stop" didn't end it.
 # After this many replies in a row to un-named follow-ups, the next one needs "garbis" (a real question he asks
 # still gets its answer). "stop" closes the window outright.
-FOLLOWUP_MAX_CHAIN = 2
+FOLLOWUP_MAX_CHAIN = 4         # 2 until 2026-12-10: the FOLLOWUP_CHECK below now filters remarks to friends,
+                               # and 2 dropped real ones ("okay, name all of them" after two looks)
+# 2026-12-10: a follow-up said without "garbis" gets a quick YES/NO first: was it said to him? The logs had
+# "kristi, what are you doing?" -> "I don't know who Kristi is." and "this is the rando." -> "Rando?". Same prefix as a
+# real turn, so it's ~0.13 s on the RTX 3060. Bench (18 logged phrases, locked in): 15/18, every real follow-up from
+# the logs kept; the misses were "what about zero build?" (NO) and two remarks that could go either way (YES).
+# {said} is his last reply. Untested in regular mode (llama3.1:8b).
+FOLLOWUP_CHECK_ENABLED = True
+QUEUED_MAX_AGE_S = 8.0          # a question said to him while he talked is answered after, if it's this fresh
+FOLLOWUP_CHECK = (
+    "\n\n[You just said: \"{said}\". Then this line came, without your name. They also talk to friends in the room "
+    "and on the call, so it is often not for you. YES only if it clearly follows on from what you said: a question "
+    "or request about it (\"another one\", \"what about...\", \"how many...\", \"why?\", \"name them\") or an answer "
+    "to your question. NO if it is to someone else (another name, \"bro\", \"let's...\"), about their game, their "
+    "friends or their own stuff, or if you would have to guess. Answer with one word: YES or NO.]")
+# People he knows by name besides voices.json and permanent memory: a follow-up that starts or ends with one of
+# these names ("kristi, what are you doing?") is for them, not him. Whisper's spellings count too.
+FRIEND_NAMES: tuple[str, ...] = ("kristi", "christy", "kristy", "christie")
 # Said without "garbis" in the window: these end the conversation quietly instead of getting a reply
 # (the logs had "nothing." / "thanks" turning into four-sentence speeches).
 CONVO_END_PHRASES = (
@@ -110,6 +127,9 @@ REACTION_WORDS = (
     "yes", "no", "nah", "nope", "wow", "damn", "dang", "bro", "dude", "oh", "my", "god", "gosh", "shit", "fuck",
     "what", "the", "hell", "heck", "true", "facts", "same", "right", "sure", "huh", "hmm", "um", "uh", "ah",
     "great", "perfect", "sick", "bet", "word", "wait", "yo", "omg", "jeez", "geez", "man", "fr", "real",
+    # 2026-12-10 logs: "good job." -> "Got it." and "dig it." -> "Let's move on."
+    "good", "job", "dig", "it", "awesome", "gg", "sweet", "dope", "clean", "solid", "lit", "well", "done", "love",
+    "that", "one", "thats", "fine", "whatever", "alright", "k",
 )
 SHOW_TIMINGS = True            # log where the delay goes: hearing -> thinking -> voice
 DESKTOP_TAIL_S = 0.6           # ignore desktop audio this long after Garbis stops (his own echo)
@@ -398,8 +418,9 @@ _LENGTH = ("This is a fast spoken back-and-forth, like a voice call with a frien
            "because it's long. ")
 _SHORT = (_LENGTH + "Don't say (how can I help? Beep boop, ready to assist!) often. ")
 def _sources(my_name: str) -> str:
-    return ("Messages that start with [guest] come through desktop audio: the person speaking is NOT me, it's "
-            "someone else, like a person in a video, stream, call, or game. You are still Garbis; the speaker is "
+    return ("Messages that start with [guest] or [guest: NAME] come through desktop audio: the person speaking is "
+            "NOT me, it's someone else, like a person in a video, stream, call, or game ([guest: NAME]: a friend on "
+            "my call you know by voice; use their name). You are still Garbis; the speaker is "
             "the guest. Answer the guest directly and be politely playful with them. Never call a guest "
             f"{my_name}; that name is only for me. Messages that start with [in the room] or [in the room: NAME] "
             "are someone else in my room talking into my microphone (you can tell by their voice), NOT me: talk to "
@@ -533,6 +554,10 @@ MODES = {
 # A 1920 px look is ~2100 tokens, inside num_ctx 4096. server/.env sets qwen3.5:4b there; on the 4 GB GTX 1650
 # keep qwen3.5:2b (it has to fit next to whisper).
 VISION_MODEL = os.getenv("GARBIS_VISION_MODEL", "qwen3.5:2b")
+# Reload the vision model after this many images, at a quiet moment during constant watch (0 = never). 2026-12-10:
+# its Ollama runner on the 3060 crashed every ~15 min of constant watch (17:56, 18:10, 18:25; ~60-90 looks each).
+# A guess at a leak until the Ollama log says otherwise; set 0 if the log shows another cause.
+VISION_REFRESH_EVERY = 40
 VISION_OPTIONS = {"num_ctx": 4096, "temperature": 0.5, "num_predict": 70, "num_gpu": OLLAMA_NUM_GPU}
 # Its own short prompt and no memory: with the full personality + memory it rambled, parroted, and once said
 # "I can't see the screen, but I know what it says". This version: 0 contradictions in testing (2026-11-20).
@@ -688,7 +713,9 @@ DECIDE_ROUTE_PROMPT = (
     "news, release dates, how old a celebrity is, \"is that skin real\"). HEARD: it's about what someone else "
     "just said out loud near me or on my call (\"are you hearing this\", \"is she right\", \"is he lying\", "
     "\"back me up\", \"who's right\", \"can you believe this guy\"). ANSWER: anything else (chatting, jokes, "
-    "stories, opinions, general knowledge, comments about you or me). Reply with one word: ANSWER, SEARCH, "
+    "stories, opinions, general knowledge, comments about you or me). Anything about YOU (Garbis: how you are, "
+    "what you do, teasing or blaming you, \"i'm watching you\") is ANSWER, even while I'm playing a game: "
+    "LOOK only when the answer depends on what my screen shows. Reply with one word: ANSWER, SEARCH, "
     "LOOK or HEARD.]"
 )
 
@@ -771,6 +798,15 @@ VOICE_LEARN_OTHER_LINES = {
     "low": "Okay, {name}, talk to me for about twenty seconds. Anything works, beep.",
     "high": "Go ahead, {name}. About twenty seconds of talking, anything works.",
 }
+VOICE_LEARN_CALL_LINES = {         # "garbis, learn Christy's voice from the call" (phase 8): learns from desktop audio
+    "low": "Okay! {name}, talk on the call for about twenty seconds. Everyone else, hush for a sec, beep.",
+    "high": "Go ahead, {name}. About twenty seconds of talking on the call; everyone else, quiet for a moment.",
+}
+# Learning from the call (2026-12-10, BIG_UPDATE_PLAN.md §4): other people talk too, so a phrase that sounds like
+# someone he already knows, or (after two phrases) not like the rest, is skipped. Discord audio is compressed: the
+# match scores there still need checking on real calls.
+VOICE_LEARN_SAME = 0.45
+SQUAD_WINDOW_S = 600               # "in my squad now": a friend he recognised on the call in the last 10 minutes
 VOICE_LEARNED_LINE = "Got it, I'll know {who} now."
 VOICE_LEARN_FAILED_LINE = "I didn't hear enough to learn that voice. Try again when you're ready."
 VOICE_FORGOT_LINE = "Okay, I forgot {who}."
@@ -862,6 +898,10 @@ FILLER_MAX_S = 600
 FILLER_CHATTY_S = 20               # ...chatty: about every 20 s
 WATCH_QUIET_S = 300                # "garbis, quiet" (or stopping a callout) pauses comments this long
 WATCH_COMMENT_MAX_SENTENCES = 2    # the splitter makes "Victory! Well done, sir." two; a third gets cut
+WATCH_RECENT_KEEP = 5              # his last comments, shown so he doesn't repeat them
+WATCH_NO_REPEAT = " You already said: {said}. Say something new, not the same joke or wording again."
+WATCH_LULL_S = 4.0                 # filler only after nobody (mic or call) has talked for this long (2026-12-10:
+                                   # "You holding a balloon?" landed between my callouts to a friend mid-fight)
 WATCH_EVENT_WAIT_S = 3             # an event comment waits this long for me / him to stop talking, then it's stale
 WATCH_COMMENT_PROMPT = ("[Constant watch: you glance at my screen while I play. What's going on: {scene}. Say ONE "
                         "short, natural line to me about it, like a friend watching me play: react, tease or hype, "
@@ -870,6 +910,50 @@ WATCH_EVENT_PROMPTS = {
     "WIN": "[Constant watch: I just won! What's on screen: {scene}. Celebrate in ONE short line, under 10 words.]",
     "DEAD": ("[Constant watch: I just got eliminated. What's on screen: {scene}. ONE short line to cheer me up or "
              "tease me gently, under 10 words.]"),
+}
+# Danger callouts (2026-12-10, phase 5, callouts.py): HUD events -> pre-written lines, no LLM. The HUD reader
+# (phase 3) still needs real Fortnite screenshots; these thresholds are first guesses to tune in a real match.
+CALLOUT_BIG_DAMAGE = 50            # health + shield lost within the window = "taking damage"
+CALLOUT_DAMAGE_WINDOW_S = 2.0
+CALLOUT_DAMAGE_RESET_S = 5.0       # no big damage this long: it can be said again
+CALLOUT_LOW_HEALTH = 30
+CALLOUT_CRITICAL_HEALTH = 15
+CALLOUT_HEALTH_RESET = 50          # healed back to this: low / no heals can be said again
+CALLOUT_SHIELD_RESET = 25
+CALLOUT_STORM_S = 30               # storm closing in this many seconds while outside the zone
+CALLOUT_LOW_AMMO = 10
+CALLOUT_STALE_S = 1.0              # a callout that couldn't start within this is dropped (old news)
+CALLOUT_WAIT_S = 1.0               # waits at most this long for me / him to stop talking
+# Which one wins a burst: my own danger first, then useful, then teammates (BIG_UPDATE_PLAN.md §2.3, §4).
+CALLOUT_RANK = {
+    ("no_heals", 2): 100, ("health", 2): 95, ("storm", 2): 90, ("no_heals", 1): 85, ("health", 1): 80,
+    ("damage", 1): 75, ("shield", 1): 70, ("storm", 1): 65, ("mate", 2): 60, ("mate", 1): 50,
+    ("ammo", 2): 40, ("ammo", 1): 30,
+}
+CALLOUT_LINES = {                  # regular = beep boop, locked in = calm butler; {name} = a teammate
+    ("damage", 1): {"low": ["Taking damage, get cover!", "You're getting hit, beep, find cover!"],
+                    "high": ["Taking damage. Get to cover.", "You're under fire. Cover."]},
+    ("shield", 1): {"low": ["Shield's gone!", "Your shield just broke, boop!"],
+                    "high": ["Shield's down.", "Your shield's broken."]},
+    ("health", 1): {"low": ["You're low, heal up!", "Low health, beep, heal!"],
+                    "high": ["You're low. Heal up.", "Health's low. Time to heal."]},
+    ("health", 2): {"low": ["You're almost dead, get out of there!", "One more hit and you're done, back off!"],
+                    "high": ["You're nearly dead. Get out.", "One more hit and you're down. Back off."]},
+    ("no_heals", 1): {"low": ["You're low and out of heals, find some!", "Low and no heals, go loot, beep!"],
+                      "high": ["You're low with no heals. Find some.", "Low and out of heals. Loot something."]},
+    ("no_heals", 2): {"low": ["Almost dead and no heals, get out of there now!"],
+                      "high": ["Nearly dead, no heals. Get out of there, now."]},
+    ("storm", 1): {"low": ["Storm's closing in thirty, start rotating!", "Storm's coming, move, boop!"],
+                   "high": ["Storm closes in thirty. Start rotating.", "Storm's moving. Rotate now."]},
+    ("storm", 2): {"low": ["You're in the storm, get out!", "Storm's eating you, run!"],
+                   "high": ["You're in the storm. Get out.", "You're taking storm damage. Move."]},
+    ("ammo", 1): {"low": ["Running low on ammo!", "Ammo's low, beep!"],
+                  "high": ["Running low on ammo.", "Ammo's getting low."]},
+    ("ammo", 2): {"low": ["You're out of ammo, swap!"], "high": ["Out of ammo. Swap weapons."]},
+    ("mate", 1): {"low": ["{name}, you're low, back off!", "{name} is low, beep!"],
+                  "high": ["{name}, you're low. Back off.", "{name} is low."]},
+    ("mate", 2): {"low": ["{name} is knocked, go get them!", "{name} got knocked!"],
+                  "high": ["{name} is knocked. Go get them.", "{name}'s down."]},
 }
 WATCH_QUIET_PHRASES = ("shh", "shhh", "shush", "sh", "quiet down", "stay quiet", "keep quiet", "no comments",
                        "stop commenting", "stop the comments", "zip it")

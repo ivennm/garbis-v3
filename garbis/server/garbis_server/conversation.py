@@ -250,6 +250,7 @@ class Turn:
         self.heard_label = ""         # routed turns post their "heard" line once the route is known
         self.look_text = ""           # a follow-up look: the question the vision model gets (with the earlier one)
         self.unaddressed = False      # a follow-up said without "garbis" (FOLLOWUP_MAX_CHAIN)
+        self.check_for_me = False     # ...and it gets brain.for_me() first: was it said to him? (FOLLOWUP_CHECK)
         self.limit = 0                # most sentences to speak (0: the usual rules); constant watch comments: 2
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
@@ -305,10 +306,14 @@ class Garbis:
         self.last_reply_question = False               # his last reply ended with a question to me
         self.last_long = False                         # his last reply was a story / long answer
         self.last_look = ""                            # what his last reply looked at the screen for ("" = not a look)
+        self.last_said = ""                            # his last reply, for the follow-up check (brain.for_me)
+        self.queued: Optional[tuple] = None            # a question to him while he talked: (text, t_heard, who)
         self.followup_chain = 0                        # replies in a row to things said without "garbis"
         self._last_sir_turn = -100                     # locked in: the last turn that kept a "sir" (SIR_EVERY_TURNS)
         self.last_turn_end = 0.0
         self.mic_speaking = False
+        self.last_talk_at = -1e9                       # monotonic: the last phrase anyone said (mic or call)
+        self.recent_comments: list[str] = []           # his last constant-watch comments (WATCH_RECENT_KEEP)
         self.mic_muted = False
         self.chat_off = False                          # the app's chat button: no chat recaps, no answers to viewers
         self.mode_status = "ready"
@@ -488,6 +493,7 @@ class Garbis:
     def _on_event(self, ev: SpeechEvent):
         if ev.source != "mic":
             if ev.kind == "utterance":
+                self.last_talk_at = time.monotonic()
                 self._spawn(self._on_utterance(ev, time.monotonic()))
             return
         if ev.kind == "start":
@@ -500,6 +506,7 @@ class Garbis:
                 self.ui.set_state("idle")
         else:
             self.mic_speaking = False
+            self.last_talk_at = time.monotonic()
             self._spawn(self._on_utterance(ev, time.monotonic()))
 
     # =========================================================
@@ -524,6 +531,12 @@ class Garbis:
         if who.name:                                     # a voice he learned (a friend)
             return f"room:{self.voices.display(who)}"
         return "room" if who.sure_not_owner else ""
+
+    def _caller(self, source: str, who) -> str:
+        """ "desktop:NAME" for a friend on the call he knows by voice (brain.tag: "[guest: NAME]"), else ""."""
+        if source != "desktop" or who is None or not who.name or who.owner or self.voices is None:
+            return ""
+        return f"desktop:{self.voices.display(who)}"
 
     def _overheard_who(self, source: str, who) -> Optional[str]:
         if who is None:
@@ -565,9 +578,11 @@ class Garbis:
         _, name = commands.voice_command(text) or (kind, "")
         whose = f"{name}'s voice" if name else "your voice"
         if kind == "voice_learn":
-            learning = self.voices.start_learning(name)
-            line = (config.VOICE_LEARN_OTHER_LINES[self.brain.mode] if name
-                    else config.VOICE_LEARN_LINES[self.brain.mode]).format(name=name)
+            from_call = bool(name) and commands.voice_from_call(text)     # a friend on the call: desktop audio
+            learning = self.voices.start_learning(name, "desktop" if from_call else "mic")
+            lines = (config.VOICE_LEARN_CALL_LINES if from_call
+                     else config.VOICE_LEARN_OTHER_LINES if name else config.VOICE_LEARN_LINES)
+            line = lines[self.brain.mode].format(name=name)
             await self.say([line])
             if self.voices.learning is learning:
                 learning.started = time.monotonic()      # the clock starts once he's done asking
@@ -601,14 +616,14 @@ class Garbis:
     async def _learning_phrase(self, ev: SpeechEvent, text: str):
         """While learning a voice, each phrase from the mic goes to it (and nothing else happens with it)."""
         learning = self.voices.learning
-        if is_stop(text) or ends_conversation(text):
+        if ev.source == "mic" and (is_stop(text) or ends_conversation(text)):
             self.voices.learning = None
             self._heard("mic", text, "stop")
             await self.say(["Okay, never mind."])
             return
         if self.turn is not None or self.player.active:
             return                                       # his own voice could be in it (speakers)
-        self._heard("mic", text, "learning voice")
+        self._heard(ev.source, text, "learning voice")
         try:
             done = await self.voices.learn_from(ev.audio)
         except Exception as e:
@@ -645,9 +660,15 @@ class Garbis:
             if ev.source == "mic" and self.turn is None and not self.mic_speaking:
                 self.ui.set_state("idle")
             return
-        if ev.source == "mic" and self.voices is not None and self.voices.learning is not None:
+        learning = self.voices.learning if self.voices is not None else None
+        if learning is not None and ev.source == learning.source:
             await self._learning_phrase(ev, text)     # "garbis, learn my voice": this phrase is for that only
             return
+        if learning is not None and ev.source == "mic" and is_stop(text):
+            await self._learning_phrase(ev, text)     # learning from the call: "garbis, stop" still cancels it
+            return
+        if ev.source == "desktop" and self.voices is not None:
+            self.voices.note_heard(who)              # a friend on the call (squad, phase 8)
 
         # the window counts from when you started talking, so a long reply that ends after it still counts
         in_followup = (ev.t_start or t_heard) < self.followup_until
@@ -739,6 +760,11 @@ class Garbis:
                     self._heard("mic", text, "command", who)
                     self._spawn(self._run_command(kind, text, who))
                     return
+                if address == "direct" or (address == "named" and text.rstrip().endswith("?")):
+                    # 2026-12-10: "how did we do garbis?" said while he finished "Got 'em." was dropped
+                    self._heard("mic", text, "queued", who)
+                    self.queued = (text, t_heard, who)
+                    return
                 self._heard("mic", text, "ignored", who)
                 return
 
@@ -772,10 +798,15 @@ class Garbis:
                 self._mic_turn(text, t_heard, t_stt, "reply", who=who)
             elif address in ("named", "mentioned"):              # he decides whether to butt in
                 self._mic_turn(text, t_heard, t_stt, "mentioned", optional=True, who=who)
+            elif in_followup and self._names_someone_else(text):
+                self._heard("mic", text, "ignored", who)      # "kristi, what are you doing?": for her, not him
+                if not self.mic_speaking:
+                    self.ui.set_state("idle")
             elif in_followup:
                 self._mic_turn(text, t_heard, t_stt, "followup", who=who)
                 if self.turn is not None:
                     self.turn.unaddressed = True
+                    self.turn.check_for_me = config.FOLLOWUP_CHECK_ENABLED and bool(self.last_said)
             else:
                 self._heard("mic", text, "ignored", who)
                 if not self.mic_speaking:
@@ -794,10 +825,10 @@ class Garbis:
             self._spawn(self._ask_guest_search(text))
         elif address == "direct":
             self._heard("desktop", text, "reply")
-            self._start_turn(text, "desktop", t_heard, t_stt)
+            self._start_turn(text, "desktop", t_heard, t_stt, who=who)
         elif address in ("named", "mentioned"):
             self._heard("desktop", text, "mentioned")
-            self._start_turn(text, "desktop", t_heard, t_stt, optional=True)
+            self._start_turn(text, "desktop", t_heard, t_stt, optional=True, who=who)
         else:
             self._heard("desktop", text, "ignored", who)
 
@@ -1049,6 +1080,14 @@ class Garbis:
         turn = self._start_turn(prompt, "mic", event=True, label="callout")
         turn.limit = config.WATCH_COMMENT_MAX_SENTENCES
         await asyncio.wait([turn.task])
+        if turn.spoken:                                  # not in memory, so he'd repeat himself without this
+            self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
+
+    async def callout(self, line: str):
+        """A danger callout (watch.py on_hud, phase 5): one pre-written line, no LLM. Not remembered, no follow-up
+        window, logged as [callout]."""
+        turn = self._start_turn(None, "mic", fixed=[line], event=True, label="callout")
+        await asyncio.wait([turn.task])
 
     async def viewer_reply(self, prompt: str):
         """A viewer's "@garbis reply: ..." (viewers.py), answered out loud. Like a thank-you (not remembered, no
@@ -1108,7 +1147,7 @@ class Garbis:
         turn.event = event
         turn.filtered = filtered
         turn.label = label or turn.label
-        turn.who, turn.speaker = who, self._room(source, who)
+        turn.who, turn.speaker = who, self._room(source, who) or self._caller(source, who)
         if t_heard:
             turn.t_heard, turn.t_stt = t_heard, t_stt
         self.turn = turn
@@ -1120,6 +1159,7 @@ class Garbis:
         self.followup_until = 0.0
         self.followup_chain = 0
         self.last_reply_question = False
+        self.queued = None
         self.last_look = ""
 
     async def _cancel_turn(self):
@@ -1137,8 +1177,15 @@ class Garbis:
     async def _run_turn(self, turn: Turn, prev_task: Optional[asyncio.Task] = None):
         if prev_task and not prev_task.done():
             await asyncio.wait([prev_task])       # never two turns playing at once
+        if turn.route and turn.optional:
+            # 2026-12-10: "garbis" mid-sentence asks "should I butt in?" BEFORE routing. Routing first let a LOOK
+            # count as "clearly for him": "if i have three garbis running at the same time" (said to a friend)
+            # and "i blame you, garbis." both became screen looks.
+            if not await self._chime_in(turn):
+                self._heard(turn.source, turn.text, turn.heard_label or "mentioned", turn.who)
+                return
+            turn.optional = False
         if turn.route:
-            # routed first: a LOOK / CHAT / CLIP is clearly meant for him, even if "garbis" was mid-sentence
             try:
                 if not await self._route(turn):
                     return
@@ -1147,6 +1194,8 @@ class Garbis:
                     self.turn = None
                 raise
         if turn.optional and not await self._chime_in(turn):
+            return
+        if turn.check_for_me and not await self._for_me(turn):
             return
         self.ui.set_state("think")
         sentences: asyncio.Queue = asyncio.Queue()
@@ -1301,8 +1350,13 @@ class Garbis:
                     self.last_reply_question = asked
                     self.last_long = turn.fixed is None and (turn.long or wants_long(turn.text or ""))
                     self.last_look = (turn.look_text or turn.text or "") if turn.vision else ""
+                    self.last_said = " ".join(turn.spoken)
                     self.followup_until = self.last_turn_end + window
                 self.ui.set_state("idle")
+                queued, self.queued = self.queued, None
+                if queued and time.monotonic() - queued[1] <= config.QUEUED_MAX_AGE_S and not interrupted:
+                    text, t_heard, who = queued                  # asked while he talked: answered now
+                    self._mic_turn(text, t_heard, time.monotonic(), "reply", who=who)
 
     def _pick(self, kind: str, lines: dict) -> str:
         """A random line for the current mode, not the one he said last time."""
@@ -1497,6 +1551,43 @@ class Garbis:
             await self.brain.restore()
         except Exception as e:
             log.warning("couldn't reload %s after looking: %s", self.brain.model, e)
+
+    def _names_someone_else(self, text: str) -> bool:
+        """The phrase starts or ends with the name of someone he knows (a learned voice, a person in permanent
+        memory, config.FRIEND_NAMES): said to them."""
+        words = _words(text)
+        if not words:
+            return False
+        names = {n.lower() for n in config.FRIEND_NAMES}
+        if self.voices is not None:
+            owner = self.voices.people.get(config.OWNER, {}).get("name", "") if hasattr(self.voices, "people") else ""
+            names |= {n.lower() for n in self.voices.names() if n and n != owner}
+        if self.longterm is not None:
+            names |= {f.text.split()[0].strip(",.'s").lower() for f in self.longterm.facts
+                      if f.kind == "person" and f.text[:1].isupper()}
+        names.discard(config.WAKE_WORD)
+        return words[0] in names or words[-1] in names
+
+    async def _for_me(self, turn: Turn) -> bool:
+        """A follow-up without "garbis": ask the brain whether it was said to him (config.FOLLOWUP_CHECK). On no,
+        the turn ends silently and the phrase goes to the overheard buffer. A failed check answers (as before)."""
+        try:
+            ok = await self.brain.for_me(turn.text, self._src(turn), self.last_said)
+        except asyncio.CancelledError:
+            if self.turn is turn:
+                self.turn = None
+            raise
+        except Exception as e:
+            log.warning("follow-up check failed (%s); answering", e)
+            return True
+        if not ok:
+            log.info("Garbis: (not for him)")
+            self.overheard.add("mic", turn.text, self._overheard_who("mic", turn.who))
+            if self.turn is turn:
+                self.turn = None
+                if not self.mic_speaking:
+                    self.ui.set_state("idle")
+        return ok
 
     async def _chime_in(self, turn: Turn) -> bool:
         """Overheard "garbis" mid-sentence: ask the brain whether to speak up. On no, end the turn silently

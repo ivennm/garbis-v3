@@ -73,6 +73,12 @@ def _voice_name(word: str) -> str:
     return name.capitalize()
 
 
+def voice_from_call(text: str) -> bool:
+    """ "learn Christy's voice from the call" / "on discord" / "in vc": learn from desktop audio (phase 8)."""
+    return bool(re.search(r"\b(?:from|on|in|over|through) (?:the |my |our )?(?:call|discord|desktop|desktop audio|vc|"
+                          r"voice chat|party|party chat)\b", _phrase(text)))
+
+
 def voice_command(text: str) -> Optional[tuple[str, str]]:
     """Voices (2026-12-10, voices.py): ("voice_learn" | "voice_forget", name) with "" = mine, or ("voice_who", "").
       "learn my voice", "garbis, learn Christy's voice", "this is Christy, learn her voice", "forget Sam's voice",

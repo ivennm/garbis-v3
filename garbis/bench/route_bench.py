@@ -3,6 +3,8 @@ said to Garbis that no keyword caught. Phrases are real ones from logs/ plus "ar
 Uses the live memory so the prompt prefix matches the running server and its cache stays warm. Run only in the
 mode Garbis is in right now (other modes swap the model and slow live Garbis). Scores the real path: keyword
 lists first, then brain.decide() for the rest; once as if something was overheard lately, once not.
+2026-12-10 evening: with Fortnite looks in memory every remark about him went to LOOK (6-7 wrong); the "Anything about
+YOU ... is ANSWER" sentence fixed it (44/44, 34/34).
 Picked wording (2026-12-10, qwen3:4b-instruct) out of three tried: the plain one missed a quarter (0 wrong), one
 with an example list per option sent 6 everyday remarks to LOOK/HEARD. Usage (from server/):
     .venv/bin/python ../bench/route_bench.py
@@ -20,6 +22,8 @@ from garbis_server.overheard import wants_heard
 CASES = [
     # ---- ANSWER (from the logs unless marked) ----
     ("hey garbis, how are you feeling?", "ANSWER"),
+    ("i blame you, garbis.", "ANSWER"),                       # 2026-12-10: both went to LOOK
+    ("garbis do you wake up?", "ANSWER"),
     ("hey garbis, any other funny stories?", "ANSWER"),
     ("preh, you're funny garbis.", "ANSWER"),
     ("garbis give me some funny things giving facts.", "ANSWER"),
