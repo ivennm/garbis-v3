@@ -625,7 +625,10 @@ class Garbis:
         whose = f"{name}'s voice" if name else "your voice"
         if kind == "voice_learn":
             from_call = bool(name) and commands.voice_from_call(text)     # a friend on the call: desktop audio
-            learning = self.voices.start_learning(name, "desktop" if from_call else "mic")
+            # 2026-12-10: "learn christi's voice" (no "from the call") listened to the mic only, while Christi read
+            # for a minute on the call. Someone else's voice now comes from wherever they talk first (not my voice)
+            source = ("mic" if not name or commands.voice_in_room(text) else "desktop" if from_call else "any")
+            learning = self.voices.start_learning(name, source)
             lines = (config.VOICE_LEARN_CALL_LINES if from_call
                      else config.VOICE_LEARN_OTHER_LINES if name else config.VOICE_LEARN_LINES)
             line = lines[self.brain.mode].format(name=name)
@@ -707,6 +710,13 @@ class Garbis:
                 self.ui.set_state("idle")
             return
         learning = self.voices.learning if self.voices is not None else None
+        if learning is not None and learning.source == "any" and not (who is not None and who.owner):
+            if ev.source == "mic" and is_stop(text):
+                await self._learning_phrase(ev, text)
+                return
+            if self.turn is None and not self.player.active:
+                learning.source = ev.source           # first phrase that isn't me: the call or the room, then only that
+                log.info("voices: learning %s from the %s", learning.display, ev.source)
         if learning is not None and ev.source == learning.source:
             await self._learning_phrase(ev, text)     # "garbis, learn my voice": this phrase is for that only
             return

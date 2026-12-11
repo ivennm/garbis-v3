@@ -199,7 +199,9 @@ async def test_app_lists_and_deletes_one(lt):
 
 
 async def test_learning_a_friends_voice_adds_them_and_forgetting_removes_it(lt):
+    from garbis_server.voices import Who
     voices = FakeVoices()
+    voices.who = {t: Who("", 0.0, 0.1, 2.0) for t in ("hello there", "this is me talking")}   # not my voice
     g, app, brain, voice = make_garbis(voices=voices, longterm=lt)
     await hear(g, "garbis learn christy's voice")
     await idle(g)

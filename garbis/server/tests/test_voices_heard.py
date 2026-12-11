@@ -446,3 +446,42 @@ def test_learning_from_the_call_skips_other_voices(tmp_path, monkeypatch):
     assert v.squad() == ["Christy"]
     v.heard_at["christy"] -= config.SQUAD_WINDOW_S + 1
     assert v.squad() == []
+
+
+async def test_learning_a_friend_without_saying_where_picks_the_call(monkeypatch):
+    # 2026-12-10 logs: "garbis, learn christi's voice." listened to my mic while Christi read for a minute on the
+    # call, then took my own "i think he did it" as hers. Now: wherever someone who isn't me talks first
+    monkeypatch.setattr(config, "DESKTOP_TAIL_S", 0.0)
+    voices = FakeVoices()
+    g, app, brain, voice = make_garbis(voices=voices)
+    await hear(g, "garbis learn christi's voice")
+    await idle(g)
+    assert voices.learning.source == "any"
+    await hear(g, "i think he did it")                       # me (my voice): not hers, handled as usual
+    await idle(g)
+    assert voices.learned == []
+    christi = Who("", 0.0, 0.1, 3.0)
+    voices.who = {t: christi for t in ("consider the ordinary map", "for most of human history")}
+    await hear(g, "consider the ordinary map", source="desktop")
+    await hear(g, "for most of human history", source="desktop")
+    await idle(g)
+    assert voices.learned == ["consider the ordinary map", "for most of human history"]
+    assert voice.spoken[-1] == config.VOICE_LEARNED_LINE.format(who="Christi's voice")
+
+
+async def test_learning_a_friend_in_the_room_uses_the_mic():
+    voices = FakeVoices()
+    g, *_ = make_garbis(voices=voices)
+    await hear(g, "garbis learn sam's voice, he's right here")
+    await idle(g)
+    assert voices.learning.source == "mic"
+
+
+async def test_stop_cancels_learning_from_anywhere():
+    voices = FakeVoices()
+    g, app, brain, voice = make_garbis(voices=voices)
+    await hear(g, "garbis learn christi's voice")
+    await idle(g)
+    await hear(g, "garbis stop")
+    await idle(g)
+    assert voices.learning is None

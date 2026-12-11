@@ -48,7 +48,7 @@ class Learning:
     prints: list = field(default_factory=list)
     seconds: float = 0.0
     started: float = field(default_factory=time.monotonic)
-    source: str = "mic"  # "desktop": learning a friend from the call (phase 8)
+    source: str = "mic"  # "desktop": learning a friend from the call (phase 8); "any": the first source they talk on
 
     @property
     def done(self) -> bool:
@@ -172,7 +172,7 @@ class Voices:
         if lr is None or not self.ready or not isinstance(audio, np.ndarray) or len(audio) < RATE // 2:
             return False
         emb = await asyncio.to_thread(self.embed, audio)
-        if lr.source == "desktop" and not self._fits(lr, emb):
+        if lr.name != config.OWNER and not self._fits(lr, emb):      # someone else: never my voice (or a known one)
             return False
         lr.prints.append(emb)
         lr.seconds += len(audio) / RATE

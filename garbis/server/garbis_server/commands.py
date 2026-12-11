@@ -82,6 +82,12 @@ def voice_from_call(text: str) -> bool:
                           r"voice chat|party|party chat)\b", _phrase(text)))
 
 
+def voice_in_room(text: str) -> bool:
+    """ "learn Sam's voice, she's here" / "in the room" / "on my mic": learn from the mic only."""
+    return bool(re.search(r"\b(?:in (?:the|my) room|on (?:my|the) mic|through (?:my|the) mic|from (?:my|the) mic|"
+                          r"(?:she'?s|he'?s|they'?re|is) (?:right )?here)\b", _phrase(text)))
+
+
 def voice_command(text: str) -> Optional[tuple[str, str]]:
     """Voices (2026-12-10, voices.py): ("voice_learn" | "voice_forget", name) with "" = mine, or ("voice_who", "").
       "learn my voice", "garbis, learn Christy's voice", "this is Christy, learn her voice", "forget Sam's voice",

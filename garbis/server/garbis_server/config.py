@@ -798,8 +798,8 @@ VOICE_LEARN_LINES = {
     "high": "Go ahead and talk normally for about twenty seconds. Reading something out loud works well.",
 }
 VOICE_LEARN_OTHER_LINES = {
-    "low": "Okay, {name}, talk to me for about twenty seconds. Anything works, beep.",
-    "high": "Go ahead, {name}. About twenty seconds of talking, anything works.",
+    "low": "Okay, {name}, talk to me for about twenty seconds, here or on the call. Anything works, beep.",
+    "high": "Go ahead, {name}. About twenty seconds of talking, here or on the call; anything works.",
 }
 VOICE_LEARN_CALL_LINES = {         # "garbis, learn Christy's voice from the call" (phase 8): learns from desktop audio
     "low": "Okay! {name}, talk on the call for about twenty seconds. Everyone else, hush for a sec, beep.",
