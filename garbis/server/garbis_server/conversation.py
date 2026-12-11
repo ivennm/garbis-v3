@@ -317,7 +317,10 @@ class Garbis:
         self.mic_muted = False
         self.chat_off = False                          # the app's chat button: no chat recaps, no answers to viewers
         self.mode_status = "ready"
-        self._turn_ids = itertools.count(1)
+        # 2026-12-10: each run starts its turn numbers somewhere new. The app keeps a list of turns it was told to
+        # cut off and skips their audio, and it survives a server restart: counting from 1 again reused those
+        # numbers, so some answers after a restart were silently never played ("who am i?", "take a screenshot").
+        self._turn_ids = itertools.count((int(time.time()) % 1_000_000) * 1000 + 1)   # stays well under u32
         self.screenshot: Optional[bytes] = None       # latest JPEG of the main monitor (RAM only)
         self.screenshot_at = 0.0
         self.hud_crops: dict[str, bytes] = {}         # latest HUD crops from the app (RAM only), box id -> PNG

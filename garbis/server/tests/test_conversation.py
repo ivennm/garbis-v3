@@ -34,9 +34,10 @@ async def test_named_question_streams_reply_and_remembers():
 
     assert app.heard() == [("hey garbis how are you", "reply")]
     assert [s["text"] for s in app.of("say")] == ["Hi there.", "Beep boop."]
-    assert [(s["turn_id"], s["seq"]) for s in app.of("say")] == [(1, 0), (1, 1)]
+    first = app.of("say")[0]["turn_id"]
+    assert [(s["turn_id"], s["seq"]) for s in app.of("say")] == [(first, 0), (first, 1)]
     assert len([p for p in app.posts if isinstance(p, bytes)]) == 2
-    assert app.of("turn_end") == [{"type": "turn_end", "turn_id": 1}]
+    assert app.of("turn_end") == [{"type": "turn_end", "turn_id": first}]
     assert app.states() == ["think", "speak", "idle"]
     assert brain.remembered == [("hey garbis how are you", "mic", "Hi there. Beep boop.")]
     assert len(app.of("timing")) == 1
@@ -53,7 +54,7 @@ async def test_stop_cuts_him_off_and_memory_marks_it():
     await idle(g)
 
     assert ("stop", "stop") in app.heard()
-    assert app.of("stop_audio") == [{"type": "stop_audio", "turn_id": 1}]
+    assert app.of("stop_audio") == [{"type": "stop_audio", "turn_id": app.of("say")[0]["turn_id"]}]
     text, _, said = brain.remembered[0]
     assert said.startswith("Sentence 0.") and said.endswith("[you got interrupted here]")
     assert app.states()[-1] == "idle"
@@ -1076,3 +1077,11 @@ async def test_save_a_screenshot(tmp_path, monkeypatch):
     saved = list((tmp_path / "screens").glob("*.jpg"))
     assert len(saved) == 1 and saved[0].read_bytes() == b"\xff\xd8fake-jpeg"
     assert voice.spoken == [config.SCREENSHOT_SAVED_LINES["low"]]
+
+
+def test_turn_numbers_dont_restart_at_one():
+    # 2026-12-10 logs: after a restart the app still skipped audio for turns it had cut off before ("who am i?"
+    # went unanswered as turn 7): each run counts from somewhere new
+    g, *_ = make_garbis()
+    first = next(g._turn_ids)
+    assert first > 1000 and first < 2**32
