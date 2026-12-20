@@ -1,0 +1,6 @@
+# Exact working set on the RTX 3060 PC (2026-12-14): requirements-3060.lock. To rebuild there:
+#   uv pip install --python venv\Scripts\python.exe -r requirements-3060.lock --torch-backend auto
+# Fresh install: torch with CUDA first (uv: --torch-backend auto), then these.
+# f5-tts 1.2.0 needs torch >= 2.6 (accelerate 1.16).
+f5-tts==1.2.0
+lameenc==1.9.0
