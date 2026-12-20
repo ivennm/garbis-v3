@@ -23,6 +23,7 @@ from .longterm import LongTerm
 from .memory import Memory
 from .moderation import FLAGS_FILE, Moderator
 from .remote import RemotePlayer, RemoteUI
+from .reminders import Reminders
 from .search import Searcher
 from .session import SessionManager
 from .stt import Transcriber
@@ -96,6 +97,13 @@ class Server:
         self.watcher = Watcher(self.garbis, has_app=lambda: self.sessions.active is not None)   # constant watch
         self._spawn(self.watcher.run())
         self.garbis.on_hud_read = self.watcher.on_hud              # HUD reads -> danger callouts (phase 5)
+        g = self.garbis
+        g.reminders = Reminders(config.REMINDERS_FILE)             # "in 5 minutes remind me to ..."
+        g.reminders.load()
+        self._spawn(g.reminders.run(
+            g.remind, has_app=lambda: self.sessions.active is not None,
+            free=lambda: g.turn is None and not g.mic_speaking and g.mode_status == "ready",
+            quiet=lambda: g.turn is None and g.mode_status == "ready"))
         if config.HUD_READER:
             from . import hud
             self.garbis.hud_reader = hud.read                     # Fortnite health / shield / knocked (phase 3)

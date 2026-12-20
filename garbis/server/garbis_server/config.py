@@ -862,6 +862,44 @@ OWNER = "you"                      # the owner's entry in voices.json
 # Commands (everything commands.match() finds) only from me once my voice is learned. Someone else's voice on the
 # mic, or anyone on desktop audio, gets refused. Unsure (short phrase, odd mic) counts as me.
 OWNER_ONLY_COMMANDS = True
+
+# Timed reminders (reminders.py, 2026-12-19): "garbis, in 5 minutes remind me to drink water"
+REMINDERS_FILE = DATA_DIR / "reminders.json"
+REMINDER_MAX = 20                  # at most this many waiting
+REMINDER_MAX_S = 24 * 3600         # "in 3 days" isn't a reminder he can keep
+REMINDER_WAIT_S = 30               # due: wait this long for a free moment, then only for his own answer to end
+REMINDER_LATE_MAX_S = 3600         # came due while the server was down: still said if less late than this
+REMINDER_SET_LINE = "Okay, I'll remind you {when}."
+REMINDER_WHEN_LINE = "When should I remind you? Say it again with a time, like in 10 minutes."
+REMINDER_FULL_LINE = "I already have too many reminders."
+REMINDER_CANCEL_LINES = {0: "There's no reminder to cancel.", 1: "Cancelled the reminder to {text}.",
+                         "all": "Cancelled all {n} reminders."}
+NOT_OWNER_LINES = {
+    "low": "Nice try, but only my owner can do that, beep.",
+    "high": "Only my owner can do that.",
+}
+VOICE_LEARN_LINES = {
+    "low": "Okay! Talk to me normally for about twenty seconds. Read something out loud, anything works.",
+    "high": "Go ahead and talk normally for about twenty seconds. Reading something out loud works well.",
+}
+VOICE_LEARN_OTHER_LINES = {
+    "low": "Okay, {name}, talk to me for about twenty seconds, here or on the call. Anything works, beep.",
+    "high": "Go ahead, {name}. About twenty seconds of talking, here or on the call; anything works.",
+}
+VOICE_LEARN_CALL_LINES = {         # "garbis, learn Christy's voice from the call" (phase 8): learns from desktop audio
+    "low": "Okay! {name}, talk on the call for about twenty seconds. Everyone else, hush for a sec, beep.",
+    "high": "Go ahead, {name}. About twenty seconds of talking on the call; everyone else, quiet for a moment.",
+}
+# Learning from the call (2026-12-10, BIG_UPDATE_PLAN.md §4): other people talk too, so a phrase that sounds like
+# someone he already knows, or (after two phrases) not like the rest, is skipped. Discord audio is compressed: the
+# match scores there still need checking on real calls.
+VOICE_LEARN_SAME = 0.45
+SQUAD_WINDOW_S = 600               # "in my squad now": a friend he recognised on the call in the last 10 minutes
+VOICE_LEARNED_LINE = "Got it, I'll know {who} now."
+VOICE_LEARN_FAILED_LINE = "I didn't hear enough to learn that voice. Try again when you're ready."
+VOICE_FORGOT_LINE = "Okay, I forgot {who}."
+VOICE_UNKNOWN_NAME_LINE = "I don't know a voice called {name}."
+VOICE_OFF_LINE = "My voice recognition isn't set up on the server yet."
 NOT_OWNER_LINES = {
     "low": "Nice try, but only my owner can do that, beep.",
     "high": "Only my owner can do that.",

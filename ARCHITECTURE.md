@@ -407,6 +407,17 @@ Every chat message (the word filter's hidden ones too) goes to `Moderator.on_cha
 - **Facts he adds himself** (quietly, never when full): learning a friend's voice (`LONGTERM_VOICE_FACT`, removed again by "forget Christy's voice") and setting the Twitch game (`LONGTERM_GAME_FACT`).
 - **App**: Settings > Memory lists them; Delete → Forget it / Keep, one at a time.
 
+## 8j. Reminders (added 2026-12-19)
+
+`reminders.py`: "garbis, in 5 minutes remind me to drink water" -> "Okay, I'll remind you in 5 minutes.", then
+"Reminder: drink water." Plain parsing (no model) of the raw text, since `commands._phrase()` drops digits: "in N
+seconds/minutes/hours", "in an hour", "in half an hour", "at 10:30 pm" (no am/pm: the next one). "my" becomes "your".
+"What are my reminders?", "cancel that reminder" (the last one set), "cancel all my reminders". From the mic, with
+"garbis", owner-only like the other commands; checked first in `commands.match()`, so "remind me to clip that" isn't
+a clip. Saved in `data/reminders.json`; one that came due while the server was off is still said up to
+`REMINDER_LATE_MAX_S` late. Said at a free moment (not over me, not over his answer); after `REMINDER_WAIT_S` only his
+own answer is waited for. No app connected: it waits for one.
+
 ## 9. Text for speech
 
 `speech.py` runs on every chunk from the sentence splitter, before edge-tts:
@@ -460,3 +471,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-19 | An app connecting loads the talking model if it unloaded (brain.wake) | After an hour with no app, keep_alive unloads it and the first "hey garbis" waited 7.7 s for the load |
 | 2026-12-19 | F5 voice at 16 steps on the 3060 (VOICE_STEPS in D:\voice\start-voice.bat) | ~1.1 s a line instead of ~2 s, same TitaNet match to Ryan as 32 steps |
 | 2026-12-19 | Short lines get at least 0.6 s of F5 time (VOICE_MIN_S, fix_duration; 1.0 s sounded slow and low) | F5 sizes a line by its text length against the reference: "I'm here." got 0.35 s and came out silent at any steps or precision |
+| 2026-12-19 | Reminders parsed with regexes, not the model | Times have to be exact, and a command needs no model round trip; a sentence without a time makes him ask when instead of guessing |

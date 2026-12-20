@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Optional
 
-from . import config
+from . import config, reminders
 from .twitch import Twitch
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,9 @@ def _phrase(text: str) -> str:
 def match(text: str) -> Optional[str]:
     """Returns "clip", "chat_post", "chat", "chat_on"/"chat_off" (chat_switch), "mode_high" (locked in),
     "mode_low" (regular), a "mod_..." (moderation_command) or None."""
+    remind = reminders.parse(text)                  # first: "remind me to clip that" is a reminder, not a clip
+    if remind:
+        return remind[0]
     phrase = _phrase(text)
     voice = voice_command(text)
     if voice:

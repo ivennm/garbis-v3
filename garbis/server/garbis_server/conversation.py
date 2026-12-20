@@ -33,6 +33,7 @@ from typing import Callable, Optional
 
 from . import PROTOCOL_VERSION, __version__, commands, config
 from . import search
+from .reminders import Reminders, when_words
 from .moderation import answer_of
 from .longterm import spoken_fact
 from .overheard import Overheard, wants_heard, wants_heard_search
@@ -362,6 +363,7 @@ class Garbis:
         self.guest_search: Optional[str] = None        # a guest's question waiting for my yes/no
         self.guest_search_until = 0.0                  # monotonic; the yes/no window
         self.moderator = None                          # moderation.Moderator, set by main.py (needs Twitch)
+        self.reminders = Reminders()                   # main.py swaps in the saved ones (data/reminders.json)
         self.hold_until = 0.0                          # monotonic; no stream-event thank-yous before this
         self._last_chat_post = -1e9                    # monotonic time of Garbis's last chat post
         self.turn: Optional[Turn] = None
@@ -818,6 +820,8 @@ class Garbis:
         if kind in ("title_set", "title_write", "game_set", "channel_get") and (
                 ev.source != "mic" or not called(address)):
             kind = None                              # your channel: from you, with "garbis"
+        if kind and kind.startswith("remind_") and (ev.source != "mic" or not called(address)):
+            kind = None                              # reminders: from you, with "garbis"
         if kind and kind.startswith("voice_") and (ev.source != "mic" or not called(address)):
             kind = None                              # voices: from the mic, with "garbis"
         if kind == "chat" and not (address or in_followup):
@@ -1111,8 +1115,42 @@ class Garbis:
             await self.moderator.command(kind)
         elif kind in ("title_set", "title_write", "game_set", "channel_get"):
             await self._channel(kind, text)
+        elif kind.startswith("remind_"):
+            await self._reminder(text)
         else:
             await self.cmds.run(kind, text, self.say)
+
+    async def _reminder(self, text: str):
+        """ "garbis, in 5 minutes remind me to ..." / "what are my reminders" / "cancel that reminder"."""
+        from . import reminders as rem
+        r = self.reminders
+        parsed = rem.parse(text, now=r.clock()) or ("",)
+        if parsed[0] == "remind_set":
+            _, due, task = parsed
+            if due is None:
+                line = config.REMINDER_WHEN_LINE
+            elif r.add(due, task) is None:
+                line = config.REMINDER_FULL_LINE
+            else:
+                line = config.REMINDER_SET_LINE.format(when=when_words(due, r.clock()))
+        elif parsed[0] == "remind_cancel":
+            gone = r.cancel(everything=parsed[1])
+            if not gone:
+                line = config.REMINDER_CANCEL_LINES[0]
+            elif parsed[1] and len(gone) > 1:
+                line = config.REMINDER_CANCEL_LINES["all"].format(n=len(gone))
+            else:
+                line = config.REMINDER_CANCEL_LINES[1].format(text=gone[0].text or "go off")
+        else:
+            line = r.summary()
+        await self.say([line])
+
+    async def remind(self, line: str):
+        """A reminder that came due (reminders.py): one fixed line, like a callout. Not remembered, no follow-up."""
+        turn = self._start_turn(None, "mic", fixed=[line], event=True, label="reminder")
+        await asyncio.wait([turn.task])
+        if turn.spoken:
+            self.overheard.said(" ".join(turn.spoken))
 
     async def _chat_post(self, text: str):
         """ "garbis, say hi to chat": he writes the message, posts it as the bot, and says what he posted."""
