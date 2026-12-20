@@ -76,6 +76,17 @@ def test_from_parsed():
     assert from_parsed("nonsense", "x") is None
 
 
+def test_exact_words_come_from_my_sentence():
+    said = "hey garbis, every time you hear what the dog doing, say woof woof."
+    _, t = from_parsed(dict(DOG, say="woof wo's"), said)          # what qwen3:4b gave back, 2026-12-20
+    assert t.say == "woof woof"
+    _, t = from_parsed(dict(DOG, say="bark"), "say bark when you hear what the dog doing")
+    assert t.say == "bark"
+    said = "hey garbis, whenever you hear anyone say what the dog doing, reply with woof woof."   # 00:11:59
+    _, t = from_parsed(dict(DOG, say="woof wo"), said)
+    assert t.say == "woof woof"
+
+
 def test_confirm_line():
     assert tasks.confirm_line(from_parsed(DOG, "")[1]) == 'Got it. Every time I hear "what the dog doing", I\'ll say "woof woof".'
     assert tasks.confirm_line(from_parsed(KRISTI, "")[1]) == "Got it. When Kristi talks, I'll tell Kristi that you're going to pee."
@@ -98,6 +109,16 @@ def test_store_cancel_by_words_and_persist(tmp_path):
     gone = again.cancel("garbis stop the woof woof one")
     assert [x.say for x in gone] == ["woof woof"]
     assert len(again.cancel("garbis clear all your commands")) == 1 and again.items == []
+
+
+def test_saved_mangled_words_heal_on_load(tmp_path):
+    path = tmp_path / "t.json"
+    t = Tasks(path)
+    t.add(Task("phrase", phrase="what the dog doing", say="woof wo",
+               said="hey garbis, whenever you hear anyone say what the dog doing, reply with woof woof."))
+    again = Tasks(path)
+    again.load()
+    assert again.items[0].say == "woof woof"
 
 
 def test_same_trigger_replaces():
@@ -147,17 +168,17 @@ async def test_woof_woof():
     await hear(g, "hey garbis, every time you hear this phrase, what the dog doing? say wolf wolf.")
     await idle(g)
     assert brain.task_instructions == ["every time you hear this phrase, what the dog doing? say wolf wolf."]
-    assert voice.spoken[-1] == 'Got it. Every time I hear "what the dog doing", I\'ll say "woof woof".'
+    assert voice.spoken[-1] == 'Got it. Every time I hear "what the dog doing", I\'ll say "wolf wolf".'  # my words, as whisper wrote them
 
     await hear(g, "okay, i'm going to test this out now. what's a dog doing?")       # no "garbis", whisper's spelling
     await idle(g)
-    assert voice.spoken[-1] == "woof woof"
+    assert voice.spoken[-1] == "wolf wolf"
     assert app.heard()[-1] == ("okay, i'm going to test this out now. what's a dog doing?", "command (phrase)")
     assert brain.texts == []                       # not answered, not routed to a screen look
 
     await hear(g, "what the dog doing", "desktop")                     # a friend on the call, right after: cooldown
     await idle(g)
-    assert voice.spoken.count("woof woof") == 1
+    assert voice.spoken.count("wolf wolf") == 1
 
 
 async def test_a_new_line_every_time():

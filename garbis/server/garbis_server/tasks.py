@@ -107,6 +107,8 @@ def from_parsed(d: dict, said: str) -> Optional[tuple[str, object]]:
     do = str(d.get("do") or "").strip().strip('"“”')
     if not (say or do):
         return None
+    if say:
+        say = _my_words(say, said, str(d.get("phrase") or ""))
     # the model sometimes files a description or a message as exact words (2026-12-19, live): "say something funny"
     # -> say "something funny"; "tell her I went to get food" -> say "I went to get food" (as if HE went)
     if say and not do:
@@ -141,6 +143,27 @@ def from_parsed(d: dict, said: str) -> Optional[tuple[str, object]]:
 
 _DESCRIBES = re.compile(r"^(?:something|anything|whatever|some|a|an|smth|stuff)\b|\b(?:joke|funny|roast|compliment|"
                         r"greeting|shout ?out|random)\b")
+
+
+def _my_words(say: str, said: str, phrase: str = "") -> str:
+    """Exact words come from my own sentence, not the model's copy of them: qwen3:4b turns "woof woof" into
+    "woof wo's" / "woof wo" every time (2026-12-20), however it's asked. The stretch of my sentence closest to its
+    version (not the trigger phrase) is what he says."""
+    words = re.findall(r"[A-Za-z0-9']+", said or "")
+    target = _norm(say)
+    if not words or not target or f" {target} " in f" {_norm(said)} ":
+        return say
+    n = len(target.split())
+    best, score = say, 0.0
+    for size in range(max(1, n - 1), n + 3):
+        for i in range(0, len(words) - size + 1):
+            cand = " ".join(words[i:i + size])
+            if phrase and _norm(cand) and _norm(cand) in _norm(phrase):
+                continue
+            sc = _similar(_norm(cand), target)
+            if sc > score:
+                best, score = cand, sc
+    return best if score >= 0.6 else say
 
 
 def _say_you(text: str) -> str:
@@ -218,6 +241,9 @@ class Tasks:
         names = Task.__dataclass_fields__
         self.items = [Task(**{k: v for k, v in r.items() if k in names and k != "last_fired"})
                       for r in raw if isinstance(r, dict) and r.get("trigger") in ("phrase", "person")]
+        for t in self.items:                       # saved before _my_words (12-20: "woof wo"): heal from my sentence
+            if t.say and t.said:
+                t.say = _my_words(t.say, t.said, t.phrase)
         if self.items:
             log.info("tasks: %d standing orders", len(self.items))
 
