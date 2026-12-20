@@ -418,6 +418,24 @@ a clip. Saved in `data/reminders.json`; one that came due while the server was o
 `REMINDER_LATE_MAX_S` late. Said at a free moment (not over me, not over his answer); after `REMINDER_WAIT_S` only his
 own answer is waited for. No app connected: it waits for one.
 
+## 8k. Dynamic commands (added 2026-12-20)
+
+`tasks.py`: standing orders in my own words. "garbis, every time you hear 'what the dog doing', say woof woof" /
+"when Kristi talks, tell her I'm gonna pee" / "every time someone says gg, roast them" / "in 5 seconds say something
+funny". A few cue words spot one (`tasks.command`, no model); `brain.parse_task` turns the sentence into JSON
+(trigger phrase / person / time, exact `say` words or a `do` instruction, repeat) with its own short prompt
+(`TASK_PARSE_PROMPT`, ~0.7 s), and he says back what he understood. If it doesn't read as an order he just answers it.
+
+- **Phrase** triggers match anything heard (mic or call), fuzzily for 2+ words (`TASK_PHRASE_MATCH`: whisper wrote
+  "what's a dog doing"). A match takes the phrase: no reply, no routing. Echo guard: his own "bro" right after
+  "say bro" doesn't set it off again.
+- **Person** triggers fire on their voiceprint (`voices.py`) or when I say "Kristi's back". Unknown voice: he says how
+  to teach it. Cooldown `TASK_PERSON_COOLDOWN_S` for "every time".
+- **Time** goes into `reminders.py` (a reminder with `say`/`do`); so does "remind me to do X".
+- `say` plays at once (fixed line); `do` is an event turn with `TASK_DO_PROMPT`: a new line every time, not remembered.
+- "what are your commands", "stop the woof woof one" (by words, else the last), "clear all your commands".
+  Saved in `data/tasks.json`.
+
 ## 9. Text for speech
 
 `speech.py` runs on every chunk from the sentence splitter, before edge-tts:
@@ -472,3 +490,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-19 | F5 voice at 16 steps on the 3060 (VOICE_STEPS in D:\voice\start-voice.bat) | ~1.1 s a line instead of ~2 s, same TitaNet match to Ryan as 32 steps |
 | 2026-12-19 | Short lines get at least 0.6 s of F5 time (VOICE_MIN_S, fix_duration; 1.0 s sounded slow and low) | F5 sizes a line by its text length against the reference: "I'm here." got 0.35 s and came out silent at any steps or precision |
 | 2026-12-19 | Reminders parsed with regexes, not the model | Times have to be exact, and a command needs no model round trip; a sentence without a time makes him ask when instead of guessing |
+| 2026-12-20 | Dynamic commands read by the talking model, spotted by cue words | Orders are worded differently every time; a regex can't read "tell her I'm gonna pee when you hear her voice", but cue words keep the model call off ordinary talk |

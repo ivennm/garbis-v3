@@ -84,6 +84,8 @@ class FakeBrain:
         self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
         self.woken = 0                                # wake() calls (an app connected)
+        self.task_parse: dict | None = None            # what parse_task() returns (dynamic commands)
+        self.task_instructions: list[str] = []
         self.route_answer = "ANSWER"                  # what decide() says (ANSWER / LOOK / SEARCH / HEARD)
         self.spec = {"route": True}                   # smart routing on (like locked in mode)
         self.route_fail = False
@@ -183,6 +185,11 @@ class FakeBrain:
 
     async def wake(self):
         self.woken += 1
+
+    async def parse_task(self, instruction):
+        self.task_instructions.append(instruction)
+        return self.task_parse
+
 
     def remember(self, text, source, said):
         self.remembered.append((text, source, said))

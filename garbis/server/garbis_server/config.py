@@ -872,6 +872,40 @@ REMINDER_LATE_MAX_S = 3600         # came due while the server was down: still s
 REMINDER_SET_LINE = "Okay, I'll remind you {when}."
 REMINDER_WHEN_LINE = "When should I remind you? Say it again with a time, like in 10 minutes."
 REMINDER_FULL_LINE = "I already have too many reminders."
+REMINDER_DO_LINE = "Okay, {when}."
+
+# Dynamic commands (tasks.py, 2026-12-19): "garbis, every time you hear 'what the dog doing', say woof woof"
+TASKS_FILE = DATA_DIR / "tasks.json"
+TASK_MAX = 30
+TASK_PHRASE_MATCH = 0.8            # how close a heard phrase must be (difflib ratio): whisper spells slang its own way
+TASK_PHRASE_COOLDOWN_S = 4         # one phrase said twice in a row: once
+TASK_ECHO_S = 3                    # his own "bro" in my mic right after "every time you hear bro, say bro": not a trigger
+TASK_PERSON_COOLDOWN_S = 120       # "every time Kristi talks": not on every sentence she says
+TASK_PARSE_PROMPT = """Turn this instruction I gave you into JSON. Only the JSON, nothing else.
+Keys:
+"trigger": "phrase" (when anyone says certain words), "person" (when a certain person talks or comes back) or "time" (after a delay)
+"phrase": the exact words to listen for, for "phrase" (else "")
+"person": that person's first name, for "person" (else "")
+"seconds": the delay in seconds, for "time" (else 0)
+"say": the exact words to say, if I gave the exact words (like "woof woof") (else "")
+"do": what to do, if it's something to come up with each time, like "say something funny" or "tell her I'm going to the bathroom" (else "")
+"repeat": true if it should happen every time, false if only once ("next time", "when she's back", a delay: false)
+Use "say" ONLY for exact words or sounds to repeat as they are. A description of what to say ("something funny", "a joke") and a message for someone ("tell her ...") always go in "do".
+
+Examples:
+every time you hear what the dog doing say woof woof -> {"trigger": "phrase", "phrase": "what the dog doing", "person": "", "seconds": 0, "say": "woof woof", "do": "", "repeat": true}
+when kristi talks tell her i'm gonna pee -> {"trigger": "person", "phrase": "", "person": "Kristi", "seconds": 0, "say": "", "do": "tell Kristi that I'm going to pee", "repeat": false}
+when sam is back tell him dinner is ready -> {"trigger": "person", "phrase": "", "person": "Sam", "seconds": 0, "say": "", "do": "tell Sam that dinner is ready", "repeat": false}
+in 10 seconds say something funny -> {"trigger": "time", "phrase": "", "person": "", "seconds": 10, "say": "", "do": "say something funny", "repeat": false}
+
+Instruction: {instruction}
+JSON:"""
+TASK_DO_PROMPT = ("[A command I gave you earlier: \"{task}\". It just went off: {why}. Do it now, out loud: ONE or two "
+                  "short lines, under 20 words, nothing else. Make it fresh, not a line you said before.]")
+TASK_SET_FAILED_LINE = "I didn't get that one. Try: every time you hear something, say something."
+TASK_FULL_LINE = "I have too many commands already."
+TASK_UNKNOWN_VOICE_LINE = " I don't know {name}'s voice yet. Say: garbis, learn {name}'s voice. Or tell me when {name}'s back."
+TASK_CANCEL_LINES = {0: "There's no command to stop.", 1: "Stopped: {what}.", "all": "Stopped all {n} commands."}
 REMINDER_CANCEL_LINES = {0: "There's no reminder to cancel.", 1: "Cancelled the reminder to {text}.",
                          "all": "Cancelled all {n} reminders."}
 NOT_OWNER_LINES = {

@@ -24,6 +24,7 @@ from .memory import Memory
 from .moderation import FLAGS_FILE, Moderator
 from .remote import RemotePlayer, RemoteUI
 from .reminders import Reminders
+from .tasks import Tasks
 from .search import Searcher
 from .session import SessionManager
 from .stt import Transcriber
@@ -100,8 +101,10 @@ class Server:
         g = self.garbis
         g.reminders = Reminders(config.REMINDERS_FILE)             # "in 5 minutes remind me to ..."
         g.reminders.load()
+        g.tasks = Tasks(config.TASKS_FILE)                         # dynamic commands: "every time you hear ..."
+        g.tasks.load()
         self._spawn(g.reminders.run(
-            g.remind, has_app=lambda: self.sessions.active is not None,
+            g.remind, act=g.do_timed, has_app=lambda: self.sessions.active is not None,
             free=lambda: g.turn is None and not g.mic_speaking and g.mode_status == "ready",
             quiet=lambda: g.turn is None and g.mode_status == "ready"))
         if config.HUD_READER:

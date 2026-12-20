@@ -52,6 +52,8 @@ class Reminder:
     due: float           # time.time()
     text: str            # what to say after "Reminder: " ("" = just "Reminder!")
     set_at: float = 0.0
+    say: str = ""        # a timed dynamic command (tasks.py): these exact words instead ...
+    do: str = ""         # ... or this instruction, carried out by the brain ("in 5 seconds say something funny")
 
 
 def _clean(text: str) -> str:
@@ -179,7 +181,8 @@ class Reminders:
         if self.path is None:
             return
         raw = store.read_json(self.path, [])
-        self.items = [Reminder(float(r["due"]), str(r.get("text", "")), float(r.get("set_at", 0)))
+        self.items = [Reminder(float(r["due"]), str(r.get("text", "")), float(r.get("set_at", 0)),
+                               str(r.get("say", "")), str(r.get("do", "")))
                       for r in raw if isinstance(r, dict) and "due" in r]
         now = self.clock()
         late = [r for r in self.items if now - r.due > config.REMINDER_LATE_MAX_S]
@@ -194,10 +197,10 @@ class Reminders:
             store.write_json(self.path, [asdict(r) for r in self.items])
         self._changed.set()
 
-    def add(self, due: float, text: str) -> Optional[Reminder]:
+    def add(self, due: float, text: str, say: str = "", do: str = "") -> Optional[Reminder]:
         if len(self.items) >= config.REMINDER_MAX:
             return None
-        r = Reminder(due, text, self.clock())
+        r = Reminder(due, text, self.clock(), say, do)
         self.items = sorted(self.items + [r], key=lambda x: x.due)
         self._save()
         log.info("reminders: %r %s", text, when_words(due, self.clock()))
@@ -216,16 +219,17 @@ class Reminders:
         now = self.clock()
         if not self.items:
             return "No reminders."
-        parts = [f"{r.text or 'a reminder'} {when_words(r.due, now)}" for r in self.items[:5]]
+        parts = [f"{r.text or r.say or r.do or 'a reminder'} {when_words(r.due, now)}" for r in self.items[:5]]
         head = "One reminder: " if len(self.items) == 1 else f"{len(self.items)} reminders: "
         if len(parts) > 1:
             parts[-1] = "and " + parts[-1]
         return head + ", ".join(parts) + "."
 
     async def run(self, say: Callable[[str], Awaitable[None]], free: Callable[[], bool],
-                  quiet: Callable[[], bool], has_app: Callable[[], bool], poll: float = 0.5):
+                  quiet: Callable[[], bool], has_app: Callable[[], bool], poll: float = 0.5,
+                  act: Optional[Callable[[str], Awaitable[None]]] = None):
         """Says each reminder when it's due: at a free moment, or after REMINDER_WAIT_S as soon as he isn't talking
-        (`quiet`). With no app it waits for one."""
+        (`quiet`). With no app it waits for one. A timed command's `do` goes to `act` (the brain carries it out)."""
         while True:
             if not self.items or self.items[0].due > self.clock():
                 self._changed.clear()
@@ -247,6 +251,9 @@ class Reminders:
                 self.items.remove(r)
                 self._save()
                 try:
-                    await say(spoken(r))
+                    if r.do and act is not None:
+                        await act(r.do)
+                    else:
+                        await say(r.say or spoken(r))
                 except Exception as e:
                     log.warning("reminders: couldn't say %r (%s)", r.text, e)

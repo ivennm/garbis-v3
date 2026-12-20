@@ -12,7 +12,7 @@ import base64
 import json
 import logging
 import re
-from typing import AsyncIterator
+from typing import AsyncIterator, Optional
 
 import ollama
 
@@ -281,6 +281,18 @@ class Brain:
         words = re.findall(r"[A-Z]+", reply["message"]["content"].upper())
         choice = next((w for w in words if w in ("ANSWER", "SEARCH", "LOOK", "HEARD")), "ANSWER")
         return "ANSWER" if choice == "HEARD" and not heard else choice
+
+    async def parse_task(self, instruction: str) -> Optional[dict]:
+        """A dynamic command (tasks.py) as JSON: trigger, phrase/person/seconds, say/do, repeat. Its own short prompt,
+        no memory. None if the reply isn't JSON."""
+        from .tasks import parse_reply
+        prompt = config.TASK_PARSE_PROMPT.replace("{instruction}", instruction)
+        reply = await self.client.chat(
+            model=self.model, messages=[{"role": "user", "content": prompt}], stream=False, think=False,
+            format="json", keep_alive=config.OLLAMA_KEEP_ALIVE,
+            options=self._options(num_predict=120, temperature=0.0),
+        )
+        return parse_reply(reply["message"]["content"])
 
     async def heard_query(self, heard: str, question: str) -> str:
         """ "look up if she's right": a short web search query from what was overheard (config.HEARD_QUERY_PROMPT)."""

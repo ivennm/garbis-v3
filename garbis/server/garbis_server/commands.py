@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Optional
 
-from . import config, reminders
+from . import config, reminders, tasks
 from .twitch import Twitch
 
 log = logging.getLogger(__name__)
@@ -24,6 +24,9 @@ def match(text: str) -> Optional[str]:
     remind = reminders.parse(text)                  # first: "remind me to clip that" is a reminder, not a clip
     if remind:
         return remind[0]
+    task = tasks.command(text)                      # "every time you hear X, say Y" (dynamic commands)
+    if task:
+        return task
     phrase = _phrase(text)
     voice = voice_command(text)
     if voice:

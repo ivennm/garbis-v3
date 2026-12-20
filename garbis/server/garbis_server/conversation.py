@@ -34,6 +34,8 @@ from typing import Callable, Optional
 from . import PROTOCOL_VERSION, __version__, commands, config
 from . import search
 from .reminders import Reminders, when_words
+from . import tasks as tasks_mod
+from .tasks import Tasks
 from .moderation import answer_of
 from .longterm import spoken_fact
 from .overheard import Overheard, wants_heard, wants_heard_search
@@ -325,6 +327,15 @@ class Turn:
         self.t_first_audio = 0.0         # the app started playing the first clip
 
 
+def why_echo(g, task, text: str) -> bool:
+    """A phrase trigger whose own reply says the phrase ("every time you hear bro, say bro"), heard while he's still
+    talking or just after: his voice through my mic, not someone saying it."""
+    if task.trigger != "phrase" or not task.say or not tasks_mod.phrase_in(task.phrase, task.say):
+        return False
+    just_spoke = time.monotonic() - max(g.last_turn_end, g.player.last_audio_end) < config.TASK_ECHO_S
+    return g.player.active or just_spoke
+
+
 class Garbis:
     def __init__(self, ui, brain, voice, player, stt, cmds, post: Callable[[dict | bytes], None],
                  on_memory_changed: Optional[Callable[[bool], None]] = None,
@@ -364,6 +375,7 @@ class Garbis:
         self.guest_search_until = 0.0                  # monotonic; the yes/no window
         self.moderator = None                          # moderation.Moderator, set by main.py (needs Twitch)
         self.reminders = Reminders()                   # main.py swaps in the saved ones (data/reminders.json)
+        self.tasks = Tasks()                           # dynamic commands (tasks.py); main.py: data/tasks.json
         self.hold_until = 0.0                          # monotonic; no stream-event thank-yous before this
         self._last_chat_post = -1e9                    # monotonic time of Garbis's last chat post
         self.turn: Optional[Turn] = None
@@ -822,6 +834,11 @@ class Garbis:
             kind = None                              # your channel: from you, with "garbis"
         if kind and kind.startswith("remind_") and (ev.source != "mic" or not called(address)):
             kind = None                              # reminders: from you, with "garbis"
+        if kind and kind.startswith("task_") and (ev.source != "mic" or not called(address)):
+            kind = None                              # dynamic commands: from you, with "garbis"
+        if kind in ("task_cancel", "task_list") and not self.tasks.items and not (
+                kind == "task_list" and self.reminders.items):
+            kind = None if kind == "task_cancel" else kind   # "stop that thing" with no commands: not one
         if kind and kind.startswith("voice_") and (ev.source != "mic" or not called(address)):
             kind = None                              # voices: from the mic, with "garbis"
         if kind == "chat" and not (address or in_followup):
@@ -838,6 +855,18 @@ class Garbis:
             if refuse:
                 self._spawn(self.say([self._mode_line(config.NOT_OWNER_LINES)]))
             return
+
+        if not kind and self.tasks.items:              # a dynamic command goes off (tasks.py)
+            name = self.voices.display(who) if (self.voices is not None and who is not None) else ""
+            hit = self.tasks.match(text, name, owner=ev.source == "mic" and self._owner_spoke("mic", who))
+            if hit and why_echo(self, hit[0], text):
+                hit = None                         # his own words coming back through the mic
+            if hit:
+                task, why = hit
+                self._heard(ev.source, text, f"command ({why})", who)
+                self.tasks.fired(task)
+                self._spawn(self._do_task(task, text, why, name))
+                return
 
         owner = self._owner_spoke("mic", who)              # yes/no answers below: only mine
         if ev.source == "mic" and owner and not kind and called(address):
@@ -1117,6 +1146,8 @@ class Garbis:
             await self._channel(kind, text)
         elif kind.startswith("remind_"):
             await self._reminder(text)
+        elif kind.startswith("task_"):
+            await self._task_command(kind, text)
         else:
             await self.cmds.run(kind, text, self.say)
 
@@ -1127,8 +1158,12 @@ class Garbis:
         parsed = rem.parse(text, now=r.clock()) or ("",)
         if parsed[0] == "remind_set":
             _, due, task = parsed
+            act = re.match(r"^do (?P<x>.+?)(?: go| now)?$", task)    # "remind me to do say something funny": he does it
             if due is None:
                 line = config.REMINDER_WHEN_LINE
+            elif act:
+                ok = r.add(due, "", do=act.group("x")) is not None
+                line = config.REMINDER_DO_LINE.format(when=when_words(due, r.clock())) if ok else config.REMINDER_FULL_LINE
             elif r.add(due, task) is None:
                 line = config.REMINDER_FULL_LINE
             else:
@@ -1144,6 +1179,71 @@ class Garbis:
         else:
             line = r.summary()
         await self.say([line])
+
+    async def _task_command(self, kind: str, text: str):
+        """Dynamic commands (tasks.py): set one (the brain reads my sentence), list them, or stop one / all."""
+        t = self.tasks
+        if kind == "task_list":
+            parts = [t.summary()] if t.items or not self.reminders.items else []
+            if self.reminders.items:
+                parts.append(self.reminders.summary())
+            await self.say([" ".join(parts)])
+            return
+        if kind == "task_cancel":
+            gone = t.cancel(text)
+            if not gone:
+                line = config.TASK_CANCEL_LINES[0]
+            elif len(gone) > 1:
+                line = config.TASK_CANCEL_LINES["all"].format(n=len(gone))
+            else:
+                line = config.TASK_CANCEL_LINES[1].format(what=tasks_mod.describe(gone[0]))
+            await self.say([line])
+            return
+        try:
+            parsed = tasks_mod.from_parsed(await self.brain.parse_task(tasks_mod._WAKE.sub("", text).strip()) or {}, text)
+        except Exception as e:
+            log.warning("tasks: couldn't read %r (%s)", text, e)
+            parsed = None
+        if parsed is None:                         # not an order after all: answer it like anything else
+            log.info("tasks: not a command after all: %r", text)
+            self._start_turn(text, "mic")
+            return
+        what, value = parsed
+        if what == "timed":
+            secs, say, do = value
+            due = self.reminders.clock() + secs
+            ok = self.reminders.add(due, "", say=say, do=do) is not None
+            await self.say([config.REMINDER_DO_LINE.format(when=when_words(due, self.reminders.clock()))
+                            if ok else config.REMINDER_FULL_LINE])
+            return
+        task = value
+        if not t.add(task):
+            await self.say([config.TASK_FULL_LINE])
+            return
+        line = tasks_mod.confirm_line(task)
+        known = self.voices.names() if self.voices is not None else []
+        if task.trigger == "person" and not any(tasks_mod.name_matches(task.person, n) for n in known):
+            line += config.TASK_UNKNOWN_VOICE_LINE.format(name=task.person.title())
+        await self.say([line])
+
+    async def _do_task(self, task, said: str = "", why: str = "", name: str = ""):
+        """A dynamic command went off: exact words at once, or the brain carries out the instruction (a new line
+        every time). Like a callout: not remembered, no follow-up window."""
+        if task.say:
+            turn = self._start_turn(None, "mic", fixed=[task.say], event=True, label="command")
+        else:
+            reason = {"phrase": f'someone just said "{said}"', "voice": f'{name or "they"} just said "{said}"',
+                      "back": f"I just told you {task.person.title()} is back",
+                      "time": "the time I gave you is up"}.get(why, why or "now")
+            turn = self._start_turn(config.TASK_DO_PROMPT.format(task=task.do, why=reason), "mic", event=True,
+                                    label="command")
+        await asyncio.wait([turn.task])
+        if turn.spoken:
+            self.overheard.said(" ".join(turn.spoken))
+
+    async def do_timed(self, instruction: str):
+        """A timed dynamic command came due (reminders.py)."""
+        await self._do_task(tasks_mod.Task("time", do=instruction), why="time")
 
     async def remind(self, line: str):
         """A reminder that came due (reminders.py): one fixed line, like a callout. Not remembered, no follow-up."""
