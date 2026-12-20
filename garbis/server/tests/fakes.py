@@ -83,6 +83,7 @@ class FakeBrain:
         self.asides: list[str] = []                   # aside (overheard lines it may refer to) per call
         self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
+        self.woken = 0                                # wake() calls (an app connected)
         self.route_answer = "ANSWER"                  # what decide() says (ANSWER / LOOK / SEARCH / HEARD)
         self.spec = {"route": True}                   # smart routing on (like locked in mode)
         self.route_fail = False
@@ -179,6 +180,9 @@ class FakeBrain:
 
     async def restore(self):
         self.restored += 1
+
+    async def wake(self):
+        self.woken += 1
 
     def remember(self, text, source, said):
         self.remembered.append((text, source, said))

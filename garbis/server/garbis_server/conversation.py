@@ -575,6 +575,8 @@ class Garbis:
             self.ui.set_state("idle", force=True)      # the new app has no state yet
             self._post_mode()
             self._post_hud()
+            if self.mode_status != "loading":          # a mode switch loads its own model
+                self._spawn(self.brain.wake())         # the model may have unloaded while no app was here
 
     # =========================================================
     # Audio in

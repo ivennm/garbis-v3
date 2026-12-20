@@ -170,6 +170,19 @@ class Brain:
         )
         log.info("brain: prompt cache primed (%d exchanges)", self.memory.exchanges)
 
+    async def wake(self):
+        """An app connected: load the model now if it unloaded while nobody was around (keep_alive ran out), so the
+        first reply doesn't pay for the load (2026-12-19: 7.7 s). Already loaded: nothing to do. Best effort."""
+        try:
+            ps = await self.client.ps()
+            loaded = {m.get("name") or m.get("model") for m in ps.get("models", []) or []}
+            if _full_name(self.model) in loaded:
+                return
+            await self.warmup()
+            await self.reprime()
+        except Exception as e:
+            log.warning("brain: wake-up load failed (%s)", e)
+
     async def restore(self):
         """After a look: load the mode's model again and prime its cache, so the next answer is quick."""
         if not self.vision_used:

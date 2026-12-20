@@ -101,6 +101,29 @@ def test_switch_mode_unloads_the_old_mode():
     assert client.loaded == [high if ":" in high else high + ":latest"]
 
 
+def test_wake_loads_an_unloaded_model_and_primes_it():
+    client = FakeOllama()
+    b = brain(client)
+    asyncio.run(b.wake())
+    assert client.loaded == [low_model()]
+
+
+def test_wake_leaves_a_loaded_model_alone():
+    class Counting(FakeOllama):
+        calls = 0
+
+        async def chat(self, *a, **kw):
+            Counting.calls += 1
+            return await super().chat(*a, **kw)
+    client = Counting(loaded=[low_model()])
+    asyncio.run(brain(client).wake())
+    assert Counting.calls == 0 and client.unloaded == []
+
+
+def test_wake_failure_is_quiet():
+    asyncio.run(brain(FakeOllama(fail_ps=True)).wake())
+
+
 def test_ps_failure_never_costs_a_reply():
     client = FakeOllama(fail_ps=True)
 

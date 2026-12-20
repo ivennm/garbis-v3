@@ -457,3 +457,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-10 | Overheard lines in RAM only, 90 s | "Are you hearing this" needs the last minute, not a recording of the room |
 | 2026-12-11 | Overheard kept 10 min (RAM), referenced lines go in per turn, memory 20 exchanges | "Is that true?" / "what was I saying earlier?" / arguing with a callout need what he heard; still never on disk |
 | 2026-12-10 | One decide check on every question (locked in) | ~0.16 s on the RTX 3060, and one 4-way check misroutes less than two 2-way ones |
+| 2026-12-19 | An app connecting loads the talking model if it unloaded (brain.wake) | After an hour with no app, keep_alive unloads it and the first "hey garbis" waited 7.7 s for the load |

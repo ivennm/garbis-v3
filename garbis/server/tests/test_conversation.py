@@ -267,6 +267,15 @@ async def test_device_change_cancels_the_turn():
     assert brain.remembered[0][2].endswith("[you got interrupted here]")
 
 
+async def test_an_app_connecting_wakes_the_brain():
+    g, app, brain, _ = make_garbis()
+    g.on_active_changed(object())                      # an app became active
+    await until(lambda: brain.woken == 1)
+    g.on_active_changed(None)                          # leaving doesn't
+    await idle(g)
+    assert brain.woken == 1
+
+
 async def test_mode_switch_by_voice():
     g, app, brain, voice = make_garbis()
     await hear(g, "hey garbis lock in")
