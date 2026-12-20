@@ -491,3 +491,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-19 | Short lines get at least 0.6 s of F5 time (VOICE_MIN_S, fix_duration; 1.0 s sounded slow and low) | F5 sizes a line by its text length against the reference: "I'm here." got 0.35 s and came out silent at any steps or precision |
 | 2026-12-19 | Reminders parsed with regexes, not the model | Times have to be exact, and a command needs no model round trip; a sentence without a time makes him ask when instead of guessing |
 | 2026-12-20 | Dynamic commands read by the talking model, spotted by cue words | Orders are worded differently every time; a regex can't read "tell her I'm gonna pee when you hear her voice", but cue words keep the model call off ordinary talk |
+| 2026-12-20 | Constant watch on qwen3.5:2b (budget 5.6 GB) | 4b vision + talking model + F5 voice didn't fit the 3060: no scene looks (so no comments or callouts) since 12-14 |

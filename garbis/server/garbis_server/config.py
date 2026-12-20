@@ -36,8 +36,8 @@ OLLAMA_KEEP_ALIVE = "60m"      # keep the model loaded so replies never cold-sta
 # loaded together, all on the GPU; a look at a fresh 1280 px frame takes ~1.15 s and a reply started during it
 # still gets its first word in 0.05 s. llama3.1:8b (4.92 GB) + vision doesn't fit, so regular mode still swaps.
 VRAM_BUDGET_GB = float(os.getenv("GARBIS_VRAM_BUDGET_GB", "0"))
-MODEL_VRAM_GB = {                  # measured with num_ctx 4096 (ollama ps); learned at runtime too
-    "qwen3:4b-instruct": 3.18, "qwen3.5:4b": 3.13, "qwen3.5:2b": 2.7, "llama3.1:8b": 4.92, "llama3.2:latest": 2.6,
+MODEL_VRAM_GB = {                  # measured with num_ctx 4096 (ollama ps); learned at runtime too  2026-12-20: qwen3.5:2b 2.7 -> 2.36 (3060)
+    "qwen3:4b-instruct": 3.18, "qwen3.5:4b": 3.13, "qwen3.5:2b": 2.36, "llama3.1:8b": 4.92, "llama3.2:latest": 2.6,
 }
 # Exchanges kept; past this the oldest half is dropped at once (v3). 2026-12-11: 10 -> 20. At 10 he sometimes knew only
 # the last 5 (right after a cut), and lost what we'd said a few minutes earlier. Memory is the cached prefix, so a
