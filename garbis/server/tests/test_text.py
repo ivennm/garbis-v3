@@ -146,3 +146,14 @@ def test_bracket_notes_are_dropped_across_chunks():
     b = BracketDropper()
     parts = ["Aw thanks! [chat upd", 'ate: "NO WAY". lol] Beep.', "\nA [stray", "\nok"]
     assert "".join(b.push(p) for p in parts) == "Aw thanks!  Beep.\nA \nok"
+
+
+# ---- 2026-12-19 stream: chat posting fixes ----
+def test_say_bye_in_the_chat_posts_bye():
+    assert commands.dictated_chat_message("hey garbis, say bye in the chat.") == "bye"
+    assert commands.dictated_chat_message("garbis say hi to chat") is None      # still written by him
+
+
+def test_why_would_you_say_that_isnt_a_chat_recap():
+    assert commands.match("say bye chat. why would you say that?") is None
+    assert commands.match("garbis whats chat saying") == "chat"

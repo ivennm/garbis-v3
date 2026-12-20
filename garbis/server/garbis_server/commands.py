@@ -60,7 +60,10 @@ def match(text: str) -> Optional[str]:
     has = lambda words: any(f" {w.replace(chr(39), '')} " in bare for w in words)   # noqa: E731
     if has(config.CHAT_POST_VERBS) and has(config.CHAT_POST_TARGETS):
         return "chat_post"             # before "chat": "say hi to chat" isn't a recap
-    if (has(config.CHAT_WORDS) and has(config.CHAT_ASKS)) or (twitch_chat(bare) and has(config.CHAT_NOUN_ASKS)):
+    about_him = re.search(r"\b(?:why (?:would|did|do|does|are)(?:nt)? you|whyd you|why you|what did you|you just)\b",
+                          phrase.replace("'", ""))      # "say bye chat. why would you say that?" (2026-12-19)
+    if not about_him and ((has(config.CHAT_WORDS) and has(config.CHAT_ASKS))
+                          or (twitch_chat(bare) and has(config.CHAT_NOUN_ASKS))):
         return "chat"                  # the conversation checks the wake word
     lead = re.sub(r"^(?:hey there|yo yo|hey|hi|hello|yo|ok|okay|oi|ay|aye) (?=garbis\b)", "", phrase)  # "hey garbis lock in"
     for mode, phrases in config.MODE_PHRASES.items():
@@ -271,6 +274,8 @@ _FILLER = r"(?:(?:hey|yo|okay|ok|please|can you|could you|would you|will you|go 
 _DICTATE_PATTERNS = (
     re.compile(rf"^{_FILLER}{_DICTATE_VERBS}(?: in| into| on| to)? {_CHAT}(?: saying)? (?P<msg>.+)$"),
     re.compile(rf"^{_FILLER}{_DICTATE_VERBS} (?P<msg>.+?) (?:in|into|on|to) {_CHAT}(?: (?:please|for me|right now|now))*$"),
+    # 2026-12-19: "say bye in the chat" posted "Say bye, chat." -- "say X IN the chat" is the words themselves
+    re.compile(rf"^{_FILLER}say (?P<msg>.+?) (?:in|into|on) {_CHAT}(?: (?:please|for me|right now|now))*$"),
 )
 # what follows the verb is a description, not the words: "type something funny", "write a joke", "post a hello"
 _DESCRIBES = re.compile(r"^(?:something|anything|whatever|some|a|an|smth|stuff)\b|\b(?:message|joke|poem|"
