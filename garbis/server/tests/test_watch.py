@@ -45,6 +45,7 @@ async def watching(chatty=False, **kw):
     g.screenshot, g.screenshot_at = jpeg(), time.monotonic()
     w = Watcher(g, has_app=lambda: True)
     w.state, w.next_filler_at = "PLAYING", 0.0
+    w.fortnite, w.fortnite_at = True, time.monotonic()      # the Fortnite check said yes
     return g, app, brain, voice, w
 
 
@@ -199,6 +200,69 @@ async def test_stopping_a_comment_pauses_them_too():
     assert g.watch_quiet_until > time.monotonic() + config.WATCH_QUIET_S - 5
 
 
+# ---- is it Fortnite? (2026-12-14) ----
+
+async def test_a_movie_the_scene_look_calls_fight_is_just_other():
+    """The Sonic movie: "FIGHT | Sonic and friends dodging laser beams" turned chatty on and let callouts through."""
+    g, app, brain, voice, w = await watching()
+    w.fortnite = False                                            # the check said no
+    for _ in range(config.CHATTY_FIGHT_LOOKS + 1):
+        await w.on_scene("FIGHT", "Sonic dodging laser beams")
+    await w.on_scene("DEAD", "a character falls")
+    await asyncio.sleep(0.05)
+    assert w.state == "OTHER" and not g.switches["chatty"] and voice.spoken == []
+
+
+async def test_tick_checks_for_fortnite_first_then_every_so_often():
+    g, app, brain, voice, w = await watching()
+    w.fortnite, w.fortnite_at = False, -1e9                       # watch just turned on: not checked yet
+    brain.in_fortnite = "No."                                     # (from off, one no keeps it off)
+    await w.tick()
+    assert len(brain.game_checks) == 1 and not w.in_fortnite()
+    w.last_look = -1e9
+    g.screenshot_at = time.monotonic()
+    await w.tick()
+    assert len(brain.game_checks) == 1                            # not due again for FORTNITE_CHECK_S
+    w.fortnite_at -= config.FORTNITE_CHECK_S
+    w.last_look = -1e9
+    brain.in_fortnite = "YES"
+    await w.tick()
+    assert len(brain.game_checks) == 2 and w.in_fortnite()
+
+
+async def test_going_from_a_movie_into_a_match_checks_right_away():
+    g, app, brain, voice, w = await watching()
+    w.state, w.fortnite, w.fortnite_at = "OTHER", False, time.monotonic() - 20   # checked 20 s ago: a movie
+    brain.in_fortnite = "YES"
+    brain.scenes = ["PLAYING | gliding over blue trees"]
+    await w.tick()
+    assert len(brain.game_checks) == 1 and w.in_fortnite() and w.state == "PLAYING"
+
+
+async def test_one_no_in_a_match_isnt_enough_to_stop():
+    """One look in a match can say no (knocked, mid-loot): it asks again at the next look, off after two."""
+    g, app, brain, voice, w = await watching()
+    brain.in_fortnite = "NO"
+    await w.check_fortnite(b"jpg")
+    assert w.in_fortnite() and w.fortnite_nos == 1
+    brain.in_fortnite = "YES"
+    await w.check_fortnite(b"jpg")
+    assert w.in_fortnite() and w.fortnite_nos == 0
+    brain.in_fortnite = "NO"
+    await w.check_fortnite(b"jpg")
+    w.last_look = -1e9
+    g.screenshot_at = time.monotonic()
+    await w.tick()                                                # the second no comes at the next look, not in 30 s
+    assert not w.in_fortnite() and len(brain.game_checks) == 4
+
+
+async def test_an_answer_that_isnt_yes_or_no_keeps_the_last_one():
+    g, app, brain, voice, w = await watching()
+    brain.in_fortnite = ""                                        # a screen question had the vision model
+    await w.check_fortnite(b"jpg")
+    assert w.in_fortnite()
+
+
 # ---- chatty by himself ----
 
 async def test_a_long_fight_turns_chatty_on_and_calm_turns_it_off():
@@ -285,3 +349,23 @@ async def test_watch_reloads_vision_at_a_quiet_moment():
     w.last_look, w.next_filler_at = -1e9, time.monotonic() + 600     # a look, no comment due
     await w.tick()
     assert brain.refreshed == 1
+
+
+async def test_hud_crops_only_during_a_fortnite_match():
+    # 2026-12-25: the app grabbed the whole screen every 750 ms while I was just browsing
+    g, app, brain, voice, w = await watching()
+    g.hud_wanted = w.in_fortnite
+    w.sync_hud()
+    await asyncio.sleep(0.05)
+    assert app.of("hud_crops")[-1]["boxes"]
+    n = len(app.of("hud_crops"))
+    w.sync_hud()
+    await asyncio.sleep(0.05)
+    assert len(app.of("hud_crops")) == n                          # nothing changed: nothing sent
+    w.fortnite_at -= config.FORTNITE_CHECK_MAX_AGE_S + 1          # the last yes is too old
+    w.sync_hud()
+    await asyncio.sleep(0.05)
+    assert app.of("hud_crops")[-1]["boxes"] == []
+    g._post_hud()                                                 # an app connecting outside a match
+    await asyncio.sleep(0.05)
+    assert app.of("hud_crops")[-1]["boxes"] == []

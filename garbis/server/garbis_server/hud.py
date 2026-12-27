@@ -80,6 +80,9 @@ def read_bar(png: bytes, strict: bool = True, fill: tuple = _FILL) -> Optional[t
             gap += 1
             if gap > max(3, w // 40):
                 break
+    # a real fill is one solid run; scenery through an empty see-through track is ragged (config.HUD_MIN_FILL)
+    if end and sum(k in fill for k in cols[:end]) < config.HUD_MIN_FILL * end:
+        return None
     return round(100 * end / w), colour
 
 

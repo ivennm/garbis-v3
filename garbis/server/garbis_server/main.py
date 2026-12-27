@@ -29,7 +29,7 @@ from .search import Searcher
 from .session import SessionManager
 from .stt import Transcriber
 from .transcript import Transcript
-from .tts import Voice
+from .tts import Voice, fixed_lines
 from .twitch import ChatReader, Twitch
 from .viewers import Viewers
 from .voices import Voices
@@ -97,6 +97,8 @@ class Server:
         self._spawn(self.garbis.watchdog())
         self.watcher = Watcher(self.garbis, has_app=lambda: self.sessions.active is not None)   # constant watch
         self._spawn(self.watcher.run())
+        self.garbis.game_notes = self.watcher.game_notes          # League: he knows the game when I ask
+        self.garbis.hud_wanted = self.watcher.in_fortnite          # no HUD crops outside a match
         self.garbis.on_hud_read = self.watcher.on_hud              # HUD reads -> danger callouts (phase 5)
         g = self.garbis
         g.reminders = Reminders(config.REMINDERS_FILE)             # "in 5 minutes remind me to ..."
@@ -107,6 +109,9 @@ class Server:
             g.remind, act=g.do_timed, has_app=lambda: self.sessions.active is not None,
             free=lambda: g.turn is None and not g.mic_speaking and g.mode_status == "ready",
             quiet=lambda: g.turn is None and g.mode_status == "ready"))
+        g = self.garbis                                            # callouts / openers in the local voice, ahead
+        self._spawn(g.voice.prewarm([t for m in sorted(config.LOCAL_VOICE_MODES) for t in fixed_lines(m)],
+                                    idle=lambda: g.turn is None and not g.mic_speaking and g.mode_status == "ready"))
         if config.HUD_READER:
             from . import hud
             self.garbis.hud_reader = hud.read                     # Fortnite health / shield / knocked (phase 3)
@@ -130,7 +135,8 @@ class Server:
         self.ready = True                                           # 4. open for apps
         self.transcript.started(__version__, self.brain.mode)
         log.info("Garbis server %s ready on %s:%d (%s mode, whisper on %s)",
-                 __version__, config.HOST, config.PORT, self.brain.mode, self.stt.device)
+                 __version__, config.HOST, config.PORT, self.brain.mode,
+                 f"{self.stt.url}, backup {self.stt.device}" if self.stt.url else self.stt.device)
 
     async def _warm_brain(self):
         await self.brain.warmup()
@@ -202,6 +208,7 @@ async def health():
         "mode": server.brain.mode if server.brain else None,
         "model": server.brain.model if server.brain else None,
         "stt_device": server.stt.device,
+        "stt_url": server.stt.url,
         "active_device": active.device_name if active else None,
         "memory_exchanges": server.memory.exchanges,
         "twitch_chat": server.chat.connected,

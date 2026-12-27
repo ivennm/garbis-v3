@@ -2,7 +2,7 @@
 import asyncio
 from collections import deque
 
-from garbis_server import protocol
+from garbis_server import config, league, protocol
 from garbis_server.commands import Commands
 from garbis_server.conversation import Garbis
 from garbis_server.remote import RemotePlayer, RemoteUI
@@ -110,6 +110,10 @@ class FakeBrain:
         self.fits = True                              # vision_fits(): talking + vision model loaded together
         self.scenes: list[str] = []                   # what scene() answers, in order
         self.scene_images: list[bytes] = []
+        self.game_checks: list[bytes] = []
+        self.which_game = "NEITHER"
+        self.league_reads: list[str] = []             # answers to League's text looks, in order (else "NONE")
+        self.in_fortnite = "YES"                      # what the Fortnite check answers
 
     async def stream_sentences(self, text, source, image=None, context="", long=False, aside=""):
         self.asides.append(aside)
@@ -205,9 +209,16 @@ class FakeBrain:
     def vision_fits(self):
         return self.fits
 
-    async def scene(self, image):
-        self.scene_images.append(image)
+    async def scene(self, image, prompt=None, limit=30):
         await asyncio.sleep(0)
+        if prompt == league.WHICH_PROMPT:
+            return self.which_game
+        if prompt == league.TEXT_PROMPT:   # watch.py reading League's on-screen text
+            return self.league_reads.pop(0) if self.league_reads else "NONE"
+        if prompt == config.FORTNITE_CHECK_PROMPT:            # watch.py's "am I in a Fortnite match?"
+            self.game_checks.append(image)
+            return self.in_fortnite
+        self.scene_images.append(image)
         return self.scenes.pop(0) if self.scenes else "PLAYING | looting a house"
 
     async def switch_mode(self, mode):

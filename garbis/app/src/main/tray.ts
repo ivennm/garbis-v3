@@ -51,12 +51,21 @@ function icon(): Electron.NativeImage {
 export class GarbisTray {
   private readonly tray: Tray
   private state: TrayState = INITIAL
+  private menu: Menu | null = null // the open one: kept so it isn't garbage collected while showing
 
   constructor(private readonly h: TrayHandlers) {
     this.tray = new Tray(icon())
     // Windows/Linux: a left click shows/hides Garbis; the menu is on right click.
     // macOS: any click opens the menu, as menu bar icons do.
     if (process.platform !== 'darwin') this.tray.on('click', () => h.toggleWindow())
+    // Windows: build the menu when it's opened. The status changes with every sentence heard, so rebuilding it
+    // each time made thousands of native menus over a long session (2026-12-25).
+    if (process.platform === 'win32') {
+      this.tray.on('right-click', () => {
+        this.menu = this.buildMenu()
+        this.tray.popUpContextMenu(this.menu)
+      })
+    }
     this.render()
   }
 
@@ -80,12 +89,19 @@ export class GarbisTray {
     }
   }
 
+  private modeLabel(): string {
+    return this.state.mode.toUpperCase() + (this.state.modeLoading ? ' (loading…)' : '')
+  }
+
   private render(): void {
+    this.tray.setToolTip(`Garbis · ${this.state.status} · ${this.modeLabel()}`)
+    if (process.platform !== 'win32') this.tray.setContextMenu(this.buildMenu())
+  }
+
+  private buildMenu(): Menu {
     const s = this.state
     const h = this.h
     const canSwitch = s.online && !s.modeLoading
-    const modeLabel = s.mode.toUpperCase() + (s.modeLoading ? ' (loading…)' : '')
-    this.tray.setToolTip(`Garbis · ${s.status} · ${modeLabel}`)
 
     const items: MenuItemConstructorOptions[] = [
       { label: `Garbis: ${s.status}`, enabled: false },
@@ -165,6 +181,6 @@ export class GarbisTray {
     ]
     const update = h.updateItem()
     if (update) items.splice(1, 0, { label: update.label, enabled: update.enabled, click: () => update.click() })
-    this.tray.setContextMenu(Menu.buildFromTemplate(items))
+    return Menu.buildFromTemplate(items)
   }
 }

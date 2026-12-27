@@ -31,6 +31,9 @@ def match(text: str) -> Optional[str]:
     voice = voice_command(text)
     if voice:
         return voice[0]
+    commentary = commentary_command(phrase)
+    if commentary:
+        return commentary
     flip = switch_command(phrase)
     if flip:
         return flip
@@ -203,6 +206,21 @@ def switch_command(phrase: str) -> Optional[str]:
             continue
         on = _switch(bare.replace(f" {hit} ", " mode " if hit.endswith("mode") else " "))   # "chatty mode" = on
         return None if on is None else f"switch:{name}:{'on' if on else 'off'}"
+    return None
+
+
+def commentary_command(phrase: str) -> Optional[str]:
+    """ "garbis, do commentary on my gameplay" / "commentate my game" -> commentary_on, "stop commentating" ->
+    commentary_off. 2026-12-25: it went to the LLM, which said "You're in the zone. Keep pushing." and that was it.
+    Talking about commentary ("was that commentary good?") isn't a command."""
+    bare = f" {phrase.replace(chr(39), '')} "
+    if not re.search(r" (?:commentary|commentate|commentating|commentator) ", bare):
+        return None
+    if re.search(r" (?:stop|quit|no|no more|dont|end|off|disable) ", bare) and " why dont you " not in bare:
+        return "commentary_off"
+    if re.search(r" (?:commentate|commentating) | (?:do|start|give|begin|turn on|be|want|need) (?:\w+ ){0,3}"
+                 r"(?:commentary|commentator) | commentary on(?: please)? $", bare):
+        return "commentary_on"
     return None
 
 

@@ -236,3 +236,24 @@ def is_echo(reply: str, heard: str) -> bool:
     mine = {w.replace("’", "'") for w in _WORD.findall(heard.lower())}
     content = [w for w in words if w not in _ECHO_SKIP]
     return bool(content) and len(words) <= 5 and all(w in mine for w in content)
+
+
+# 2026-12-22: constant watch said nothing but "You're not just playing—you're carving a legacy in the snow." (the
+# system prompt's "no metaphors" didn't hold, and his last lines, fed back as "you already said", taught the shape).
+# The splitter can cut it in two: "You're not looting—" + "you're claiming pieces of the game like heirlooms."
+_SUBJ = r"(?:you|it|this|that|they|we)(?:['’]re|['’]s| are| is)\b"
+_NOT_X_BUT_Y = re.compile(r"(?i)\b" + _SUBJ + r" not (?:just |only |simply )?[^—–;:.!?,]{1,40}?\s*(?:—|–|--)\s*"
+                          + _SUBJ + r"|\bnot (?:just|only|simply) [^—–;:.!?,]{1,40}?\s*[,;]\s*" + _SUBJ)
+_NOT_X_DASH = re.compile(r"(?i)^\W*(?:you|it|this|that|they|we)(?:['’]re|['’]s| are| is) not (?:just |only )?"
+                         r"[^—–;:.!?]{1,40}?\s*(?:—|–|--)\s*$")
+
+
+def is_figurative(text: str) -> bool:
+    """ "You're not just playing—you're building a legacy." (or its first half, cut off at the dash)."""
+    return bool(_NOT_X_BUT_Y.search(text) or _NOT_X_DASH.match(text))
+
+
+def continues_dropped(text: str) -> bool:
+    """The second half of a sentence the splitter cut, after the first half was dropped: starts in lowercase."""
+    s = text.lstrip(" \"'“‘—–-")
+    return bool(s) and s[0].islower()

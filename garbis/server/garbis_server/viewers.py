@@ -56,6 +56,34 @@ def parse(text: str, names: tuple[str, ...]) -> Optional[tuple[bool, str]]:
     return bool(loud), message[:config.VIEWER_MAX_CHARS]
 
 
+_SENSITIVE: Optional[re.Pattern] = None
+
+
+def is_sensitive(text: str) -> bool:
+    """Politics, religion, wars, groups of people (config.VIEWER_SENSITIVE_WORDS): no model answer, never read out."""
+    global _SENSITIVE
+    if _SENSITIVE is None:
+        words = [re.escape(w[:-1]) + r"(?![a-z])" if w.endswith("!") else re.escape(w)
+                 for w in config.VIEWER_SENSITIVE_WORDS]
+        _SENSITIVE = re.compile(r"(?i)(?<![a-z0-9])(?:" + "|".join(words) + ")")
+    return bool(_SENSITIVE.search(text))
+
+
+_URL = re.compile(r"(?i)https?://|www\.|\.(?:com|net|org|tv|gg|io|ly)\b")
+
+
+def asks_line(name: str, text: str) -> str:
+    """ "iveann asks: what's your favorite gun?" for a short, clean message; "" when he should sum it up instead
+    (long, a link, a word the filter catches)."""
+    message = " ".join(text.split())
+    if (not message or len(message.split()) > config.VIEWER_READ_MAX_WORDS or _URL.search(message)
+            or not is_clean(message)):
+        return ""
+    if message[-1] not in ".!?":
+        message += "."
+    return config.VIEWER_ASKS_LINE.format(name=safe_name(name), message=message)
+
+
 @dataclass
 class Ask:
     msg: ChatMessage
@@ -167,14 +195,24 @@ class Viewers:
         return template.replace("{name}", safe_name(ask.msg.name)).replace("{message}", ask.text)
 
     async def speak(self, ask: Ask):
-        """ "@garbis reply: ..." -- starts the turn right away (no await before it), so nothing else slips in."""
+        """ "@garbis reply: ..." -- starts the turn right away (no await before it), so nothing else slips in.
+        He says who's asking and what first: a short message read as written, a longer one summed up."""
         if self.transcript:
             self.transcript.write(f"Viewer {ask.msg.name} (out loud): {ask.text}")
-        await self.garbis.viewer_reply(self._prompt(config.VIEWER_VOICE_PROMPT, ask))
+        if is_sensitive(ask.text):
+            log.info("viewers: %s's question is off limits (politics/religion), not answered", ask.msg.name)
+            await self.garbis.say([config.VIEWER_SENSITIVE_LINE.format(name=safe_name(ask.msg.name))])
+            return
+        intro = asks_line(ask.msg.name, ask.text)
+        prompt = config.VIEWER_VOICE_READ_PROMPT if intro else config.VIEWER_VOICE_PROMPT
+        await self.garbis.viewer_reply(self._prompt(prompt, ask), intro=intro)
 
     async def reply_in_chat(self, ask: Ask):
         if self.chat is not None and not self.chat.connected:
             log.info("viewers: chat is down, can't answer %s", ask.msg.name)
+            return
+        if is_sensitive(ask.text):
+            log.info("viewers: %s's question is off limits (politics/religion), not answered", ask.msg.name)
             return
         raw = await self.brain.reply_to_viewer(self._prompt(config.VIEWER_CHAT_PROMPT, ask))
         message = clean_chat_message(raw, self.brain.mode)

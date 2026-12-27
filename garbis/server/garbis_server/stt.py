@@ -1,5 +1,6 @@
 """
-Speech to text with faster-whisper: GPU int8 first, CPU int8 if that fails.
+Speech to text with faster-whisper: on the RTX 3060 PC when GARBIS_STT_URL is set (voice/stt_server.py), else (or when
+it fails) here: GPU int8 first, CPU int8 if that fails.
 Transcription settings, junk filter and wake-word fixes are v2's (garbis-v2/stt.py).
 """
 import asyncio
@@ -9,6 +10,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 import numpy as np
 
 from . import config, cuda
@@ -57,6 +59,9 @@ class Transcriber:
         self.device = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stt")
         self.busy = 0
+        self.url = config.STT_URL.rstrip("/")
+        self.client: httpx.AsyncClient | None = None
+        self._skip_until = 0.0
 
     def load(self):
         """Blocking. Call from a thread at startup, before any Ollama model is loaded."""
@@ -95,11 +100,31 @@ class Transcriber:
     async def transcribe(self, audio: np.ndarray) -> str:
         self.busy += 1
         try:
+            raw = await self._remote(audio)
+            if raw is not None:
+                return clean_transcript(raw)
             loop = asyncio.get_running_loop()
             raw = await loop.run_in_executor(self.executor, self._run, audio)
             return clean_transcript(raw)
         finally:
             self.busy -= 1
+
+    async def _remote(self, audio: np.ndarray) -> str | None:
+        """The 3060 PC's answer, or None: not set up, or it failed (then whisper here, for STT_URL_RETRY_S)."""
+        if not self.url or time.monotonic() < self._skip_until:
+            return None
+        if self.client is None:
+            self.client = httpx.AsyncClient(timeout=httpx.Timeout(config.STT_URL_TIMEOUT_S, connect=0.7))
+        try:
+            r = await self.client.post(f"{self.url}/stt", params={"prompt": config.STT_INITIAL_PROMPT or ""},
+                                       content=np.asarray(audio, dtype="<f4").tobytes())
+            r.raise_for_status()
+            return str(r.json()["text"])
+        except Exception as e:
+            self._skip_until = time.monotonic() + config.STT_URL_RETRY_S
+            log.warning("hearing on %s failed (%s: %s); whisper here for %d s", self.url, type(e).__name__, e,
+                        config.STT_URL_RETRY_S)
+            return None
 
     def _run(self, audio: np.ndarray) -> str:
         segments, _ = self.model.transcribe(

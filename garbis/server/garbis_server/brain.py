@@ -120,9 +120,10 @@ class Brain:
         talk, vision = self.vram_gb.get(_full_name(self.model)), self.vram_gb.get(_full_name(config.VISION_MODEL))
         return talk is not None and vision is not None and talk + vision <= config.VRAM_BUDGET_GB
 
-    async def scene(self, image: bytes) -> str:
-        """Constant watch (watch.py): "STATE | what's happening" for a JPEG of the screen. Its own short prompt,
-        no memory; nothing is remembered. "" when a screen question has the vision model (skipped, never waits)."""
+    async def scene(self, image: bytes, prompt: str = config.SCENE_PROMPT, limit: int = 30) -> str:
+        """Constant watch (watch.py): "STATE | what's happening" for a JPEG of the screen (or the answer to another
+        short `prompt`, e.g. config.FORTNITE_CHECK_PROMPT). Its own short prompt, no memory; nothing is remembered.
+        "" when a screen question has the vision model (skipped, never waits)."""
         if self.vision_lock.locked():
             return ""
         async with self.vision_lock:
@@ -130,9 +131,9 @@ class Brain:
             await self.only_loaded(config.VISION_MODEL)      # keeps the talking model (vision_fits)
             reply = await self.client.chat(
                 model=config.VISION_MODEL, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
-                messages=[{"role": "user", "content": config.SCENE_PROMPT,
+                messages=[{"role": "user", "content": prompt,
                            "images": [base64.b64encode(image).decode()]}],
-                options=dict(config.VISION_OPTIONS, num_predict=30, temperature=0.2),
+                options=dict(config.VISION_OPTIONS, num_predict=limit, temperature=0.2),
             )
         return reply["message"]["content"]
 
@@ -346,9 +347,10 @@ class Brain:
         )
         return sorted({int(n) for n in re.findall(r"\d+", reply["message"]["content"])})
 
-    async def stream_sentences(self, text: str, source: str, image: bytes | None = None,
+    async def stream_sentences(self, text: str, source: str, image: bytes | list[bytes] | None = None,
                                context: str = "", long: bool = False, aside: str = "") -> AsyncIterator[str]:
-        """With `image` (a JPEG of the screen), the vision model answers instead; call restore() afterwards."""
+        """With `image` (a JPEG of the screen, or several frames of it oldest first), the vision model answers
+        instead; call restore() afterwards."""
         # Cancelling the task that iterates this closes the HTTP stream,
         # which makes Ollama stop generating immediately.
         if image is not None:
@@ -360,17 +362,21 @@ class Brain:
         async for sentence in self._stream(text, source, image, context, long, aside):
             yield sentence
 
-    async def _stream(self, text: str, source: str, image: bytes | None, context: str, long: bool,
+    async def _stream(self, text: str, source: str, image: bytes | list[bytes] | None, context: str, long: bool,
                       aside: str = ""):
         if image is None:
             model, messages = self.model, self.messages(text, source, context, long, aside)
             options = self._options()
         else:
             self.vision_used = True
+            frames = image if isinstance(image, list) else [image]
             # its own short prompt, no memory (see config.VISION_SYSTEM); the reply still goes into memory
-            system = self.system_prompt(config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM))
-            messages = [{"role": "system", "content": system},
-                        {"role": "user", "content": tag(text, source), "images": [base64.b64encode(image).decode()]}]
+            system = config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM)
+            if len(frames) > 1:                # 2026-12-14: one frame missed what was going on (look.frames)
+                system += config.VISION_FRAMES_NOTE
+            messages = [{"role": "system", "content": self.system_prompt(system)},
+                        {"role": "user", "content": tag(text, source),
+                         "images": [base64.b64encode(f).decode() for f in frames]}]
             model, options = config.VISION_MODEL, dict(config.VISION_OPTIONS)
             await self.only_loaded(model)    # the talking model makes room; restore() brings it back
         stream = await self.client.chat(

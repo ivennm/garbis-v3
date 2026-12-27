@@ -23,24 +23,29 @@ def read(c, t, **kw):
 def test_low_health_said_once_then_again_when_worse():
     c = Callouts()
     assert keys(read(c, 0, health=100, shield=0, heals=2)) == []
-    ev = read(c, 1, health=28, shield=0, heals=2)
+    assert read(c, 1, health=28, shield=0, heals=2) == []          # one read could be a stray: wait for a second
+    ev = read(c, 1.75, health=28, shield=0, heals=2)
     assert ("health", 1) in keys(ev)
     for e in ev:
         c.mark_said(e)
     assert read(c, 2, health=25, shield=0, heals=2) == []          # same level: once
-    assert ("health", 2) in keys(read(c, 3, health=10, shield=0, heals=2))   # worse: always
+    read(c, 3, health=10, shield=0, heals=2)
+    assert ("health", 2) in keys(read(c, 3.75, health=10, shield=0, heals=2))   # worse: always
 
 
 def test_healing_resets_it():
     c = Callouts()
-    for e in read(c, 0, health=20, shield=0, heals=1):
+    read(c, 0, health=20, shield=0, heals=1)
+    for e in read(c, 0.5, health=20, shield=0, heals=1):
         c.mark_said(e)
     read(c, 1, health=80, shield=0, heals=1)                         # healed up
-    assert ("health", 1) in keys(read(c, 2, health=20, shield=0, heals=1))
+    read(c, 2, health=20, shield=0, heals=1)
+    assert ("health", 1) in keys(read(c, 2.5, health=20, shield=0, heals=1))
 
 
 def test_no_heals_outranks_and_covers_low_health():
     c = Callouts()
+    read(c, 0, health=25, shield=0, heals=0)
     ev = read(c, 0, health=25, shield=0, heals=0)
     top = best(ev, 0)
     assert (top.key, top.level) == ("no_heals", 1)
@@ -52,7 +57,8 @@ def test_big_damage_in_two_seconds():
     c = Callouts()
     read(c, 0.0, health=100, shield=100, heals=3)
     assert read(c, 0.5, health=100, shield=80, heals=3) == []       # chip damage
-    ev = read(c, 1.5, health=100, shield=30, heals=3)
+    assert read(c, 1.5, health=100, shield=30, heals=3) == []       # one read could be a stray
+    ev = read(c, 1.9, health=100, shield=30, heals=3)
     assert ("damage", 1) in keys(ev)
     for e in ev:
         c.mark_said(e)
@@ -62,7 +68,25 @@ def test_big_damage_in_two_seconds():
 def test_shield_breaks():
     c = Callouts()
     read(c, 0, health=100, shield=40)
-    assert ("shield", 1) in keys(read(c, 5, health=100, shield=0))
+    assert read(c, 5, health=100, shield=0) == []
+    assert ("shield", 1) in keys(read(c, 5.75, health=100, shield=0))
+    assert read(c, 6.5, health=100, shield=0) == []                # still broken: said once
+
+
+def test_gliding_in_with_no_shield_isnt_a_break():
+    """2026-12-13 00:09 (data/screens/2026-12-13_000938.jpg): gliding in with no shield, the trees under me showed
+    through the empty bar as a stray 7, then 0 -> "Shield's down", twice."""
+    c = Callouts()
+    for t, shield in enumerate([0, 7, 0, 0, 5, 0, 0]):
+        assert read(c, t, health=100, shield=shield) == []
+
+
+def test_one_stray_low_read_isnt_a_callout():
+    """A single read of a movie frame or a menu flicker: no "you're nearly dead"."""
+    c = Callouts()
+    for t, hp in enumerate([100, 12, 100, 9, 100]):                # "taking damage" needs two reads too
+        assert read(c, t, health=hp, shield=0, heals=2) == []
+    assert read(c, 9, teammates={"Christy": (None, True)}) == []
 
 
 def test_storm_and_ammo_and_teammates():
@@ -70,6 +94,7 @@ def test_storm_and_ammo_and_teammates():
     assert ("storm", 1) in keys(read(c, 0, outside_zone=True, in_storm=False, storm_s=25))
     assert ("storm", 2) in keys(read(c, 1, outside_zone=True, in_storm=True, storm_s=0))
     assert ("ammo", 1) in keys(read(c, 2, ammo=5))
+    read(c, 3, teammates={"Christy": (None, True)})
     ev = read(c, 3, teammates={"Christy": (None, True)})
     assert ("mate:Christy", 2) in keys(ev)
     assert line_for(best(ev, 3), "high") in [l.format(name="Christy") for l in config.CALLOUT_LINES[("mate", 2)]["high"]]
@@ -109,6 +134,7 @@ def watching(**switches):
     g, app, _, voice = make_garbis(brain, switches={"constant_watch": True, **switches})
     w = Watcher(g, has_app=lambda: True)
     w.state = "PLAYING"
+    w.fortnite, w.fortnite_at = True, time.monotonic()      # the Fortnite check said yes
     return g, app, brain, voice, w
 
 
@@ -116,12 +142,26 @@ async def test_callout_is_spoken_right_away_without_the_llm():
     g, app, brain, voice, w = watching()
     await w.on_hud(Hud(health=100, shield=0, heals=0))
     await w.on_hud(Hud(health=20, shield=0, heals=0))
+    await w.on_hud(Hud(health=20, shield=0, heals=0))
     await until(lambda: g.turn is None and voice.spoken)
     assert voice.spoken[0] in config.CALLOUT_LINES[("no_heals", 1)]["high"]
     assert brain.texts == [] and brain.remembered == []           # no LLM, not remembered
     await w.on_hud(Hud(health=19, shield=0, heals=0))
     await asyncio.sleep(0.05)
     assert len(voice.spoken) == 1                                 # said once
+
+
+async def test_no_callouts_unless_the_fortnite_check_said_yes():
+    """2026-12-14: "you're nearly dead" / "teammate's down" during the Sonic movie."""
+    g, app, brain, voice, w = watching()
+    w.fortnite = False                                            # the check said no: a movie
+    for _ in range(3):
+        await w.on_hud(Hud(health=10, shield=0, heals=0, teammates={"": (None, True)}))
+    w.fortnite, w.fortnite_at = True, time.monotonic() - config.FORTNITE_CHECK_MAX_AGE_S - 1   # yes, but too old
+    for _ in range(3):
+        await w.on_hud(Hud(health=10, shield=0, heals=0))
+    await asyncio.sleep(0.05)
+    assert voice.spoken == []
 
 
 async def test_no_callouts_in_the_lobby_or_when_quiet_or_watch_off():
@@ -180,6 +220,7 @@ async def test_hud_crops_go_through_the_reader_to_the_watcher(monkeypatch):
     g, app, brain, voice, w = watching()
     g.on_hud_read = w.on_hud
     g.hud_reader = lambda crops: Hud(health=10, shield=0, heals=0) if "health" in crops else None
+    g.on_hud({"health": PNG})
     g.on_hud({"health": PNG})
     await until(lambda: voice.spoken)
     assert voice.spoken[0] in config.CALLOUT_LINES[("no_heals", 2)]["high"]

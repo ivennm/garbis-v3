@@ -2,7 +2,7 @@
  * Wires the socket, the mic and the player together and keeps the store up to date.
  * Components call its actions; nothing else talks to the server.
  */
-import type { AppInfo, HudBox, Settings, TrayAction, TrayState } from '../../shared/types'
+import type { AppInfo, HudBox, HudCapture, ScreenCapture, Settings, TrayAction, TrayState } from '../../shared/types'
 import { startMic } from './audio/capture'
 import type { Capture } from './audio/capture'
 import { DesktopAudioError, startDesktop } from './audio/desktop'
@@ -13,6 +13,7 @@ import { DESKTOP, MIC, PROTOCOL_VERSION, packAudio, packHud, packScreen } from '
 import type { Mode, ServerMessage, SwitchName, Switches } from './net/protocol'
 import { GarbisSocket } from './net/socket'
 import { IS_WEB } from './platform'
+import { ScreenStream } from './screen'
 import { addEntry, addSaid, describe, useGarbis } from './state/store'
 import type { Panel } from './state/store'
 
@@ -66,6 +67,7 @@ class Controller {
   private started = false
   private lastTray = ''
   private capturing = false
+  private readonly screen = new ScreenStream()
   private hudTimer: ReturnType<typeof setInterval> | null = null
   private hudBusy = false
   private readonly onMicLevel = levelMeter('micLevel')
@@ -329,8 +331,25 @@ class Controller {
 
   async toggleScreen(): Promise<void> {
     await this.updateSettings({ screenVision: !this.settings.screenVision })
-    if (!this.settings.screenVision) useGarbis.setState({ screenLive: false, screenError: null })
-    else void this.sendScreen(0)
+    if (!this.settings.screenVision) {
+      this.screen.stop()
+      useGarbis.setState({ screenLive: false, screenError: null })
+    } else void this.sendScreen(0)
+  }
+
+  /** macOS keeps single screenshots: a stream there shows the recording indicator all the time. */
+  private get streamsScreen(): boolean {
+    return !IS_WEB && this.info.platform !== 'darwin'
+  }
+
+  private async captureScreen(): Promise<ScreenCapture> {
+    const jpeg = this.streamsScreen ? await this.screen.jpeg(SCREEN_WIDTH) : null
+    return jpeg ? { ok: true, jpeg } : window.garbis.captureScreen(SCREEN_WIDTH)
+  }
+
+  private async captureHud(boxes: HudBox[]): Promise<HudCapture> {
+    const crops = this.streamsScreen ? await this.screen.crops(boxes) : null
+    return crops ? { ok: true, crops } : window.garbis.captureHud(boxes)
   }
 
   /** requestId 0 = the regular "always watching" shot; otherwise the server asked for a fresh one. */
@@ -339,12 +358,15 @@ class Controller {
     const refuse = (reason: string) => {
       if (requestId) this.socket?.send({ type: 'screen_unavailable', request_id: requestId, reason })
     }
-    if (!this.settings.screenVision) return refuse('screen vision is off in the app')
-    if (s.conn !== 'online' || !s.active || !this.socket?.ready) return
+    if (!this.settings.screenVision) {
+      this.screen.stop()
+      return refuse('screen vision is off in the app')
+    }
+    if (s.conn !== 'online' || !s.active || !this.socket?.ready) return this.screen.stop()
     if (this.capturing && requestId === 0) return // a regular shot can wait for the next tick
     this.capturing = true
     try {
-      const shot = await window.garbis.captureScreen(SCREEN_WIDTH)
+      const shot = await this.captureScreen()
       if (!shot.ok) {
         useGarbis.setState({ screenLive: false, screenError: shot.reason })
         return refuse(shot.reason)
@@ -372,7 +394,7 @@ class Controller {
     if (s.conn !== 'online' || !s.active || !this.socket?.ready) return
     this.hudBusy = true
     try {
-      const cap = await window.garbis.captureHud(boxes)
+      const cap = await this.captureHud(boxes)
       if (cap.ok) this.socket?.sendBinary(packHud(cap.crops))
     } finally {
       this.hudBusy = false

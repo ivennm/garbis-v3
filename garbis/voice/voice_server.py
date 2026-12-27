@@ -3,7 +3,7 @@
 Runs on whichever machine has the GPU for it (the RTX 3060 PC, or mc-server's 1650 with fewer steps).
 The model and the reference clip are local files, so the voice never changes unless we change it.
 
-    POST /tts     {"text": "...", "steps": 32}   -> audio/mpeg (24 kHz mono, 48 kbit/s CBR, like edge-tts)
+    POST /tts     {"text": "...", "steps": 32, "pad": 0.3}   -> audio/mpeg (24 kHz mono, 48 kbit/s CBR, like edge-tts)
     GET  /health                                  -> {"ok": true, "steps": 32, ...}
 
 One request at a time (the GPU does one sentence at a time anyway); others wait their turn.
@@ -53,6 +53,9 @@ MODEL_DIR = Path(os.getenv("VOICE_MODEL_DIR", str(HERE / "models")))
 # 2026-12-19: F5 sizes a line from its length against REF_TEXT, so "I'm here." / "Still here." got ~0.35 s and came
 # out silent (any steps, fp16 or fp32). Lines that would be shorter than this get this much room instead.
 MIN_GEN_S = float(os.getenv("VOICE_MIN_S", "0.6"))   # 1.0 drew short lines out slow and low
+# 2026-12-22: sized by REF_TEXT alone (Ryan reads it at ~25 chars/s), short and mid lines lost their last word:
+# "I call you Iven." got 0.62 s and said only "You". Every line gets this much more room on top.
+PAD_S = float(os.getenv("VOICE_PAD_S", "0.3"))
 REF_S = sf.info(REF_AUDIO).duration
 MAX_CHARS = 400                                    # one sentence; longer is a mistake upstream
 BITRATE_KBPS = 48                                  # Garbis estimates clip length from this (config.TTS_BITRATE)
@@ -73,11 +76,11 @@ def load() -> F5TTS:
     return m
 
 
-def synth(text: str, steps: int) -> tuple[bytes, float, float]:
+def synth(text: str, steps: int, pad: float = PAD_S) -> tuple[bytes, float, float]:
     """mp3 bytes, seconds of audio, seconds it took."""
     t = time.time()
     est = REF_S * len(text.encode()) / len(REF_TEXT.encode()) / SPEED     # what F5 would give it
-    fix = REF_S + MIN_GEN_S if est < MIN_GEN_S else None
+    fix = REF_S + max(MIN_GEN_S, est + pad)
     with lock:
         wav, sr, _ = model.infer(REF_AUDIO, REF_TEXT, text, nfe_step=steps, speed=SPEED, fix_duration=fix,
                                  show_info=lambda *a: None, progress=None)
@@ -105,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self._json(200, {"ok": model is not None, "steps": STEPS, "half": HALF, "speed": SPEED,
+            self._json(200, {"ok": model is not None, "steps": STEPS, "half": HALF, "speed": SPEED, "pad": PAD_S,
                              "device": DEVICE, "busy": lock.locked()})
         else:
             self._json(404, {"error": "not found"})
@@ -117,12 +120,13 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             text = str(req.get("text", "")).strip()
             steps = int(req.get("steps") or STEPS)
+            pad = float(req.get("pad", PAD_S))
         except (ValueError, TypeError):
             return self._json(400, {"error": "bad json"})
-        if not text or len(text) > MAX_CHARS or not 1 <= steps <= 64:
-            return self._json(400, {"error": "text must be 1-%d chars, steps 1-64" % MAX_CHARS})
+        if not text or len(text) > MAX_CHARS or not 1 <= steps <= 64 or not 0 <= pad <= 3:
+            return self._json(400, {"error": "text must be 1-%d chars, steps 1-64, pad 0-3" % MAX_CHARS})
         try:
-            mp3, secs, took = synth(text, steps)
+            mp3, secs, took = synth(text, steps, pad)
         except Exception as e:                       # keep serving; Garbis falls back to edge-tts
             log.exception("synth failed")
             return self._json(500, {"error": str(e)})

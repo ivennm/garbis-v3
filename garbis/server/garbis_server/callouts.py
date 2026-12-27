@@ -67,43 +67,55 @@ class Callouts:
         self.totals: list[tuple[float, int]] = []   # (t, health + shield) for the damage window
         self.last_big_damage = -1e9
         self.banner_at: dict[str, float] = {}       # banner -> when it was last on screen
+        # 2026-12-14: one stray read (scenery through an empty bar, a movie frame) mustn't be a callout
+        self.levels: dict[str, list[int]] = {}      # "health" / "mate:NAME" -> its level in the last reads
+        self.shield_before = 0                      # the last shield above 0 (a break needs CALLOUT_SHIELD_BREAK_FROM)
+        self.shield_zeros = 0                       # reads in a row with shield 0
 
     def reset(self):
         """Back in the lobby / a new match: everything can be said again."""
         self.said.clear()
         self.prev, self.totals = None, []
+        self.levels, self.shield_before, self.shield_zeros = {}, 0, 0
 
     def update(self, hud: Hud) -> list[Event]:
         """Events worth saying for this read (already filtered by severity), most important first."""
         c = config
         found: dict[str, int] = {}             # key -> level, this read
         resets: set[str] = set()
-        prev = self.prev
 
         # damage: health + shield down a lot within CALLOUT_DAMAGE_WINDOW_S
         if hud.health is not None and hud.shield is not None:
             total = hud.health + hud.shield
             self.totals = [(t, v) for t, v in self.totals if hud.t - t <= c.CALLOUT_DAMAGE_WINDOW_S] + [(hud.t, total)]
-            if max(v for _, v in self.totals) - total >= c.CALLOUT_BIG_DAMAGE:
+            hit = max(v for _, v in self.totals) - total >= c.CALLOUT_BIG_DAMAGE
+            if self._confirmed("damage", int(hit)):           # still down on the next read: not one stray frame
                 found["damage"] = 1
                 self.last_big_damage = hud.t
             elif hud.t - self.last_big_damage > c.CALLOUT_DAMAGE_RESET_S:
                 resets.add("damage")
 
         if hud.shield is not None:
-            if prev is not None and prev.shield and hud.shield == 0:
-                found["shield"] = 1
-            elif hud.shield >= c.CALLOUT_SHIELD_RESET:
-                resets.add("shield")
+            if hud.shield == 0:
+                self.shield_zeros += 1
+                if self.shield_zeros == c.CALLOUT_CONFIRM_READS and self.shield_before >= c.CALLOUT_SHIELD_BREAK_FROM:
+                    found["shield"] = 1
+            else:
+                self.shield_before, self.shield_zeros = hud.shield, 0
+                if hud.shield >= c.CALLOUT_SHIELD_RESET:
+                    resets.add("shield")
 
         if hud.health is not None:
             level = 2 if hud.health <= c.CALLOUT_CRITICAL_HEALTH else 1 if hud.health <= c.CALLOUT_LOW_HEALTH else 0
-            if level and hud.health > 0:
+            level = self._confirmed("health", level if hud.health > 0 else 0)
+            if level:
                 found["health"] = level
                 if hud.heals == 0:
                     found["no_heals"] = level
             if hud.health >= c.CALLOUT_HEALTH_RESET:
                 resets |= {"health", "no_heals"}
+        else:
+            self.levels.pop("health", None)         # knocked (no health bar): start counting again
         if hud.heals:
             resets.add("no_heals")
 
@@ -132,18 +144,25 @@ class Callouts:
 
         for name, (hp, knocked) in hud.teammates.items():
             key = f"mate:{name}"
-            if knocked:
-                found[key] = 2
-            elif hp is not None and 0 < hp <= c.CALLOUT_LOW_HEALTH:
-                found[key] = 1
-            elif hp is not None and hp >= c.CALLOUT_HEALTH_RESET:
+            level = 2 if knocked else 1 if hp is not None and 0 < hp <= c.CALLOUT_LOW_HEALTH else 0
+            level = self._confirmed(key, level)
+            if level:
+                found[key] = level
+            elif not knocked and hp is not None and hp >= c.CALLOUT_HEALTH_RESET:
                 resets.add(key)
+        for key in [k for k in self.levels if k.startswith("mate:") and k[5:] not in hud.teammates]:
+            del self.levels[key]                    # no bar this read: start counting again
 
         for key in resets - set(found):
             self.said.pop(key, None)
         self.prev = hud
         events = [Event(k, lv, hud.t) for k, lv in found.items() if lv > self.said.get(k, 0)]
         return sorted(events, key=lambda e: e.rank, reverse=True)
+
+    def _confirmed(self, key: str, level: int) -> int:
+        """The level the last CALLOUT_CONFIRM_READS reads agree on (the lowest of them), 0 until there are that many."""
+        last = self.levels[key] = (self.levels.get(key, []) + [level])[-config.CALLOUT_CONFIRM_READS:]
+        return min(last) if len(last) >= config.CALLOUT_CONFIRM_READS else 0
 
     def mark_said(self, event: Event):
         self.said[event.key] = max(self.said.get(event.key, 0), event.level)

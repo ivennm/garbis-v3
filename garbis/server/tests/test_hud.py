@@ -35,6 +35,18 @@ def test_health_values(value):
     assert abs(h.health - value) <= 2 and h.shield == 0 and not h.knocked
 
 
+def test_scenery_through_an_empty_shield_isnt_shield():
+    """2026-12-13 00:09, gliding over Weeping Waters with no shield: blue trees under the see-through track read as a
+    ragged 7 ("obbbbbobbbooboo..."), then 0 -> "Shield's down". A real fill is one solid run."""
+    img = Image.new("RGB", (255, 7), GRASS)
+    for x in range(0, 70, 3):                                     # blue leaves between grass, not a solid fill
+        img.paste(BLUE, (x, 0, x + 2, 7))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    h = hud.read({"health": bar(100, GREEN, tip=True), "shield": out.getvalue()})
+    assert h.health == 100 and h.shield is None
+
+
 def test_shield_reads_only_blue():
     h = hud.read({"health": bar(100, GREEN), "shield": bar(38, BLUE, back=GRASS)})
     assert abs(h.shield - 38) <= 2
@@ -71,7 +83,9 @@ async def test_teammate_gets_the_name_of_my_one_friend_on_the_call():
     g, app, _, voice = make_garbis(brain, switches={"constant_watch": True}, voices=voices)
     w = Watcher(g, has_app=lambda: True)
     w.state = "PLAYING"
+    w.fortnite, w.fortnite_at = True, time.monotonic()
     await w.on_hud(Hud(teammates={"": (40, True)}))
+    await w.on_hud(Hud(teammates={"": (40, True)}))               # a second read confirms it
     end = time.monotonic() + 2
     while not voice.spoken and time.monotonic() < end:
         await asyncio.sleep(0.01)

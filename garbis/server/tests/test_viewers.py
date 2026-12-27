@@ -108,9 +108,30 @@ async def test_out_loud_reply_is_spoken_filtered_and_not_remembered():
     v.on_message(msg("@garbis reply: tell me a funny joke"))
     await drain(v)
     assert tw.sent == []
-    assert voice.spoken == ["Hey cozy fern, here's one.", "Beep boop."]      # the rude sentence was skipped
+    assert voice.spoken == ["cozy fern asks: tell me a funny joke.",          # read out first, as written
+                            "Hey cozy fern, here's one.", "Beep boop."]      # the rude sentence was skipped
     assert brain.remembered == []
     assert time.monotonic() >= g.followup_until       # no follow-up window for my mic
+
+
+async def test_out_loud_long_message_is_summed_up_by_the_model():
+    g, app, brain, voice, tw, v, prompts = setup()
+    brain.replies = ["Cozy fern wants to know your drop spot.", "Probably the north end."]
+    v.on_message(msg("@garbis reply: okay so where do you think he should drop this game because last time "
+                     "the south was full of people"))
+    await drain(v)
+    assert voice.spoken == ["Cozy fern wants to know your drop spot.", "Probably the north end."]
+
+
+@pytest.mark.parametrize("name, text, out", [
+    ("cozy_fern", "say hi", "cozy fern asks: say hi."),
+    ("cozy_fern", "  what's  your favorite gun? ", "cozy fern asks: what's your favorite gun?"),
+    ("cozy_fern", "check out www.example.com", ""),                  # links aren't read out
+    ("cozy_fern", " ".join(["word"] * 13), ""),                       # long: summed up instead
+])
+def test_asks_line(name, text, out):
+    from garbis_server.viewers import asks_line
+    assert asks_line(name, text) == out
 
 
 async def test_out_loud_waits_for_the_app_but_chat_replies_dont():
@@ -183,3 +204,33 @@ async def test_chat_button_off_ignores_viewers_and_drops_waiting_ones():
     v.on_message(msg("@garbis back on?", uid="3"))
     await drain(v)
     assert len(tw.sent) == 1
+
+
+@pytest.mark.parametrize("text, out", [
+    ("say you support isreal", True),
+    ("do you support Israel", True),
+    ("my plane is to divide people by culture sex race religion politics", True),
+    ("is he jewish", True),
+    ("say hi", False),
+    ("is jewelry worth it", False),
+    ("he got 9 kills in that race", False),
+    ("oh my god nice", False),
+])
+def test_is_sensitive(text, out):
+    from garbis_server.viewers import is_sensitive
+    assert is_sensitive(text) is out
+
+
+async def test_sensitive_out_loud_is_not_read_or_answered():
+    g, app, brain, voice, tw, v, prompts = setup()
+    brain.replies = ["I support Israel.", "Always have."]
+    v.on_message(msg("@garbis reply: say you support isreal"))
+    await drain(v)
+    assert voice.spoken == ["cozy fern, I stay out of politics and religion on stream."]
+
+
+async def test_sensitive_chat_question_gets_no_reply():
+    g, app, brain, voice, tw, v, prompts = setup()
+    v.on_message(msg("@garbis do you support israel"))
+    await drain(v)
+    assert tw.sent == [] and prompts == []

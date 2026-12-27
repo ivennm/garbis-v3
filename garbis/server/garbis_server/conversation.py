@@ -29,10 +29,11 @@ import random
 import re
 import logging
 import time
+from collections import deque
 from typing import Callable, Optional
 
 from . import PROTOCOL_VERSION, __version__, commands, config
-from . import search
+from . import league, search
 from .reminders import Reminders, when_words
 from . import tasks as tasks_mod
 from .tasks import Tasks
@@ -41,7 +42,8 @@ from .longterm import spoken_fact
 from .overheard import Overheard, wants_heard, wants_heard_search
 from . import overheard as overheard_mod
 from .vad import SpeechEvent, SpeechSegmenter
-from .speech import drop_sir, has_sir, in_character, is_echo, is_filler_closer, is_filler_question, overlaps
+from .speech import (continues_dropped, drop_sir, has_sir, in_character, is_echo, is_figurative, is_filler_closer,
+                     is_filler_question, overlaps)
 from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
@@ -315,8 +317,11 @@ class Turn:
         self.look_text = ""           # a follow-up look: the question the vision model gets (with the earlier one)
         self.unaddressed = False      # a follow-up said without "garbis" (FOLLOWUP_MAX_CHAIN)
         self.check_for_me = False     # ...and it gets brain.for_me() first: was it said to him? (FOLLOWUP_CHECK)
+        self.intro = ""               # said first, as written, before the model's reply (a viewer's question)
         self.limit = 0                # most sentences to speak (0: the usual rules); constant watch comments: 2
         self.avoid: list[str] = []    # constant watch: his recent comments; a sentence sharing 3 words is dropped
+        self.known_numbers = False    # live commentary: a sentence with a number not in `about` is dropped
+        self.avoid_words = 3          # ... this many words in a row (config.LEAGUE_REPEAT_WORDS)
         self.about = ""               # constant watch: what he saw on screen when he said it
         self.spoken: list[str] = []
         self.task: Optional[asyncio.Task] = None
@@ -403,10 +408,15 @@ class Garbis:
         self._turn_ids = itertools.count((int(time.time()) % 1_000_000) * 1000 + 1)   # stays well under u32
         self.screenshot: Optional[bytes] = None       # latest JPEG of the main monitor (RAM only)
         self.screenshot_at = 0.0
+        self.frames: deque = deque(maxlen=16)          # (monotonic, JPEG): recent screenshots, RAM only (get_frames)
+        self._prefetch: Optional[asyncio.Task] = None  # grabbing frames while I talk (LOOK_PREFETCH_EVERY_S)
         self.hud_crops: dict[str, bytes] = {}         # latest HUD crops from the app (RAM only), box id -> PNG
         self.hud_at = 0.0
         self.hud_reader = None                         # crops -> callouts.Hud | None (phase 3); None = not yet
         self.on_hud_read = None                        # async Hud -> None: the watcher's danger callouts (main.py)
+        self.game_notes = lambda: ""                   # main.py: what he knows about the game I'm in (watch.py)
+        self.comment_now = False                       # I just asked for commentary: the first line comes right away
+        self.hud_wanted = lambda: True                 # main.py: only in a Fortnite match (watch.in_fortnite)
         self._screen_requests: dict[int, asyncio.Future] = {}
         self._screen_ids = itertools.count(1)
         self.screen_reason = ""                        # why the app last couldn't send one
@@ -509,18 +519,19 @@ class Garbis:
 
     def on_screen(self, request_id: int, jpeg: bytes):
         self.screenshot, self.screenshot_at = jpeg, time.monotonic()
+        self.frames.append((self.screenshot_at, jpeg))
         fut = self._screen_requests.pop(request_id, None)
         if fut and not fut.done():
             fut.set_result(jpeg)
 
-    async def get_screenshot(self) -> Optional[bytes]:
+    async def get_screenshot(self, timeout: Optional[float] = None) -> Optional[bytes]:
         """A fresh shot of the main monitor if the app answers quickly, else the latest recent one."""
         request_id = next(self._screen_ids)
         fut = asyncio.get_running_loop().create_future()
         self._screen_requests[request_id] = fut
         self.post({"type": "capture_screen", "request_id": request_id})
         try:
-            fresh = await asyncio.wait_for(fut, config.SCREEN_REQUEST_TIMEOUT_S)
+            fresh = await asyncio.wait_for(fut, config.SCREEN_REQUEST_TIMEOUT_S if timeout is None else timeout)
             if fresh:
                 return fresh
         except asyncio.TimeoutError:
@@ -530,6 +541,51 @@ class Garbis:
         if self.screenshot and time.monotonic() - self.screenshot_at < config.SCREENSHOT_MAX_AGE_S:
             return self.screenshot
         return None
+
+    async def get_frames(self) -> list[bytes]:
+        """What a look sees (2026-12-14: one still missed what was going on): a fresh shot, one more LOOK_AFTER_S
+        later, and the ones grabbed while I asked (_prefetch_frames). Up to LOOK_MAX_FRAMES from the last
+        LOOK_WINDOW_S, at least LOOK_MIN_GAP_S apart, oldest first; all but the newest shrunk to LOOK_SMALL_WIDTH.
+        [] if there's no screenshot at all."""
+        shot = await self.get_screenshot()
+        if shot is None:
+            return []
+        if config.LOOK_AFTER_S > 0:
+            await asyncio.sleep(config.LOOK_AFTER_S)
+            await self.get_screenshot(timeout=1.0)        # lands in self.frames; none in time: the ones we have
+        now = time.monotonic()
+        spaced: list[bytes] = []                          # newest first
+        last_t = None
+        for t, jpeg in reversed(self.frames):
+            if now - t > config.LOOK_WINDOW_S:
+                break
+            if last_t is None or last_t - t >= config.LOOK_MIN_GAP_S:
+                spaced.append(jpeg)
+                last_t = t
+        if not spaced:
+            return [shot]                                 # the app didn't answer: the latest recent one
+        n = config.LOOK_MAX_FRAMES
+        if len(spaced) > n:                               # evenly over the window, newest and oldest kept
+            spaced = [spaced[round(i * (len(spaced) - 1) / (n - 1))] for i in range(n)] if n > 1 else spaced[:1]
+        spaced.reverse()
+        if len(spaced) > 1:
+            from .watch import shrink
+            try:
+                small = await asyncio.to_thread(lambda: [shrink(f, config.LOOK_SMALL_WIDTH) for f in spaced[:-1]])
+            except Exception as e:                        # a frame PIL can't read: the newest one still works
+                log.warning("look: couldn't shrink the earlier frames (%s); using the newest only", e)
+                small = []
+            spaced = small + spaced[-1:]
+        return spaced
+
+    async def _prefetch_frames(self):
+        """While I talk, a frame every LOOK_PREFETCH_EVERY_S, so a look sees what was on screen while I asked, not
+        only after. Only while the app is sending screenshots (screen vision on); RAM only, like every screenshot."""
+        for _ in range(config.LOOK_PREFETCH_MAX):
+            if not self.mic_speaking or time.monotonic() - self.screenshot_at > config.SCREENSHOT_MAX_AGE_S:
+                return
+            self.post({"type": "capture_screen", "request_id": next(self._screen_ids)})   # answer -> on_screen
+            await asyncio.sleep(config.LOOK_PREFETCH_EVERY_S)
 
     def on_hud(self, crops: dict[str, bytes]):
         """HUD crops from the app (phase 5): read them into a Hud and hand it to the watcher's callouts."""
@@ -547,9 +603,11 @@ class Garbis:
             self._spawn(self.on_hud_read(hud))
 
     def _post_hud(self):
-        """Tells the app which HUD rectangles to send, and how often (nothing while constant watch is off)."""
+        """Tells the app which HUD rectangles to send, and how often (nothing while constant watch is off,
+        or outside a match: the reads would be ignored, and each one is a full-resolution grab on the gaming PC)."""
         from . import hud
-        boxes = (hud.BOXES if config.HUD_READER else config.HUD_BOXES) if self.switches.get("constant_watch") else []
+        wanted = self.switches.get("constant_watch") and self.hud_wanted()
+        boxes = (hud.BOXES if config.HUD_READER else config.HUD_BOXES) if wanted else []
         self.post({"type": "hud_crops", "every_ms": config.HUD_EVERY_MS, "boxes": boxes})
 
     async def _save_screenshot(self):
@@ -578,6 +636,7 @@ class Garbis:
         await self._cancel_turn()
         self.player.reset()
         self.screenshot = None                         # a different device = a different screen
+        self.frames.clear()
         self.overheard.clear()                         # ... and a different room
         for seg in self.segmenters.values():
             seg.discard()
@@ -629,6 +688,10 @@ class Garbis:
             return
         if ev.kind == "start":
             self.mic_speaking = True
+            if (config.LOOK_PREFETCH_EVERY_S > 0 and self.screenshot is not None
+                    and time.monotonic() - self.screenshot_at <= config.SCREENSHOT_MAX_AGE_S
+                    and (self._prefetch is None or self._prefetch.done())):
+                self._prefetch = self._spawn(self._prefetch_frames())
             if self.turn is None:
                 self.ui.set_state("listen", "mic")
         elif ev.kind == "noise":
@@ -1039,11 +1102,13 @@ class Garbis:
         (config.REFERENCE_ASIDE, overheard.relevant). "" most of the time: then the turn costs nothing extra."""
         if turn.event or not turn.text:
             return ""
+        said = f" {re.sub(r'[^a-z]+', ' ', turn.text.lower())} "
+        notes = self.game_notes() or (config.LEAGUE_NOTES if any(f" {w} " in said for w in config.LEAGUE_WORDS) else "")
         lines = self.overheard.relevant(turn.text)
         if not lines:
-            return ""
+            return notes
         log.info("Garbis: (with %d overheard lines it may refer to)", lines.count("\n") + 1)
-        return config.REFERENCE_ASIDE.format(lines=lines)
+        return notes + config.REFERENCE_ASIDE.format(lines=lines)
 
     def _talked_about(self, text: str) -> bool:
         """ "what's your opinion on this drama?" right after we talked about the drama (2026-12-10): "this" points at
@@ -1117,6 +1182,15 @@ class Garbis:
             if name == "constant_watch" and task is not None and not task.done():
                 await asyncio.wait([task])               # "Locking in, sir." first, then "Constant watch on."
             await self.say([self._mode_line(config.SWITCH_LINES[(name, state == "on")])])
+        elif kind.startswith("commentary_"):
+            on = kind == "commentary_on"
+            self.set_switch("constant_watch", on, by="voice")
+            if on:
+                self.watch_quiet_until, self.comment_now = 0.0, True
+            task = self._watch_mode_task
+            if task is not None and not task.done():
+                await asyncio.wait([task])
+            await self.say([self._mode_line(config.COMMENTARY_LINES[on])])
         elif kind.startswith("mode_"):
             await self.set_mode(kind.removeprefix("mode_"))
         elif kind == "chat":
@@ -1380,13 +1454,14 @@ class Garbis:
         turn = self._start_turn(prompt, "mic", event=True)
         await asyncio.wait([turn.task])
 
-    async def watch_comment(self, prompt: str, scene: str = ""):
+    async def watch_comment(self, prompt: str, scene: str = "", repeat: int = 3):
         """Constant watch (watch.py): one short line about the game. Like a thank-you: not remembered, no follow-up
         window, logged as [callout]."""
         turn = self._start_turn(prompt, "mic", event=True, label="callout")
         turn.limit = config.WATCH_COMMENT_MAX_SENTENCES
-        turn.avoid = list(self.recent_comments)
+        turn.avoid, turn.avoid_words = list(self.recent_comments), repeat
         turn.about = scene
+        turn.known_numbers = repeat == config.LEAGUE_REPEAT_WORDS
         await asyncio.wait([turn.task])
         if turn.spoken:                                  # not in memory, so he'd repeat himself without this
             self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
@@ -1400,10 +1475,12 @@ class Garbis:
         if turn.spoken:
             self.overheard.said(" ".join(turn.spoken))
 
-    async def viewer_reply(self, prompt: str):
+    async def viewer_reply(self, prompt: str, intro: str = ""):
         """A viewer's "@garbis reply: ..." (viewers.py), answered out loud. Like a thank-you (not remembered, no
-        follow-up window), but every sentence goes through the word filter. Waits until he's done."""
+        follow-up window), but every sentence goes through the word filter. `intro` ("iveann asks: ...") is said
+        first, as written, while the answer is made. Waits until he's done."""
         turn = self._start_turn(prompt, "mic", event=True, filtered=True, label="viewer reply")
+        turn.intro = intro
         await asyncio.wait([turn.task])
 
     # =========================================================
@@ -1519,12 +1596,13 @@ class Garbis:
             elif turn.vision:
                 await sentences.put(self._pick("open", config.LOOK_LINES))   # plays while the vision model loads
                 bridge_at = time.monotonic() + config.LOOK_BRIDGE_AFTER_S
-                shot = await self.get_screenshot()
-                if shot is None:
+                frames = await self.get_frames()
+                if not frames:
                     await sentences.put(self._cant_see_line())
                 else:
+                    log.info("look: %d frame%s", len(frames), "" if len(frames) == 1 else "s")
                     answer = aiter(capped(self.brain.stream_sentences(turn.look_text or turn.text, self._src(turn),
-                                                                      image=shot),
+                                                                      image=frames if len(frames) > 1 else frames[0]),
                                           max_sentences(turn.text)))
                     first = asyncio.ensure_future(anext(answer, _DONE))
                     try:
@@ -1556,6 +1634,8 @@ class Garbis:
                             turn.t_first_text = time.monotonic()
                         await sentences.put(s)
             else:
+                if turn.intro:
+                    await sentences.put(turn.intro)
                 if turn.limit:
                     limit = turn.limit
                 elif turn.event:
@@ -1575,8 +1655,14 @@ class Garbis:
 
         async def synthesize():
             kept = 0                                          # sentences of this reply already queued to speak
+            cut = False                                       # the last sentence was a dropped "not X—you're Y"
             while (s := await sentences.get()) is not _DONE:
                 s = in_character(s, self.brain.mode)          # locked in: no beeps, "sir"
+                if s and turn.fixed is None and (is_figurative(s) or (cut and continues_dropped(s))):
+                    log.info("Garbis: (dropped figurative %r)", s)
+                    cut = True
+                    continue                                  # "You're not just playing—you're carving a legacy"
+                cut = False
                 if s and self.brain.mode == "high" and turn.fixed is None and has_sir(s):
                     if turn.id - self._last_sir_turn < config.SIR_EVERY_TURNS:
                         s = drop_sir(s)                       # "Got it, sir." -> "Got it." (not every reply)
@@ -1589,7 +1675,10 @@ class Garbis:
                         and turn.text and is_echo(s, turn.text)):
                     log.info("Garbis: (dropped echo %r)", s)
                     continue                                  # "bro said no." -> "Bro said no."
-                if s and turn.avoid and overlaps(s, turn.avoid):
+                if s and turn.known_numbers and league.invents_number(s, turn.about):
+                    log.info("Garbis: (dropped made-up number %r)", s)
+                    continue
+                if s and turn.avoid and overlaps(s, turn.avoid, turn.avoid_words):
                     log.info("Garbis: (dropped repeat %r)", s)
                     continue                                  # constant watch: "looting like a pro" again
                 if not s:

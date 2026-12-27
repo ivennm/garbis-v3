@@ -17,3 +17,9 @@ search:
 
 outgoing:
   request_timeout: 2.0
+
+engines:
+  # 2026-12-22: wikidata (a general engine) waits 3.0 s by default, so a slow search ran past Garbis's
+  # SEARCH_TIMEOUT_S (3.0) and he said "I can't reach the internet". Same 2 s as every other engine.
+  - name: wikidata
+    timeout: 2.0

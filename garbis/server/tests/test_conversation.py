@@ -1094,3 +1094,74 @@ def test_turn_numbers_dont_restart_at_one():
     g, *_ = make_garbis()
     first = next(g._turn_ids)
     assert first > 1000 and first < 2**32
+
+
+# ---- a look sees several frames (2026-12-14) ----
+
+def frame(colour) -> bytes:
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (1920, 804), colour).save(out, "JPEG")
+    return out.getvalue()
+
+
+async def test_a_look_sees_frames_from_while_i_asked_and_after(monkeypatch):
+    """ "what am I looking at?" got one still of a moving scene: now frames from while I asked, now, and a second
+    later, oldest first, the newest at full size."""
+    monkeypatch.setattr(config, "LOOK_AFTER_S", 0.05)
+    monkeypatch.setattr(config, "LOOK_MIN_GAP_S", 0.0)
+    brain = FakeBrain(replies=["Sonic racing through a city."])
+    g, app, _, _ = make_garbis(brain)
+    now = time.monotonic()
+    g.frames.extend([(now - 9, frame((9, 9, 9))), (now - 3, frame((1, 1, 1))), (now - 2, frame((2, 2, 2)))])
+    app.screen = latest = frame((5, 5, 5))
+    await hear(g, "hey garbis what am i looking at")
+    await idle(g)
+    seen = brain.images[0]
+    assert isinstance(seen, list) and len(seen) == 4                  # 2 while I asked, now, a bit later; 9 s: too old
+    assert seen[-1] == latest                                        # the newest, full size
+    from PIL import Image
+    import io
+    assert Image.open(io.BytesIO(seen[0])).width == config.LOOK_SMALL_WIDTH
+
+
+async def test_frames_close_together_count_once_and_at_most_max(monkeypatch):
+    monkeypatch.setattr(config, "LOOK_MAX_FRAMES", 3)
+    brain = FakeBrain(replies=["A menu."])
+    g, app, _, _ = make_garbis(brain)
+    now = time.monotonic()
+    g.frames.extend([(now - 7 + i * 0.2, frame((i, i, i))) for i in range(30)])   # 0.2 s apart for 6 s
+    app.screen = frame((5, 5, 5))
+    await hear(g, "hey garbis what am i looking at")
+    await idle(g)
+    assert len(brain.images[0]) == 3
+
+
+async def test_a_frame_that_cant_be_read_still_leaves_a_look():
+    brain = FakeBrain(replies=["A menu."])
+    g, app, _, _ = make_garbis(brain)
+    g.frames.append((time.monotonic() - 2, b"not a jpeg"))
+    app.screen = latest = frame((5, 5, 5))
+    await hear(g, "hey garbis what am i looking at")
+    await idle(g)
+    assert brain.images == [latest]
+
+
+async def test_talking_grabs_frames_only_with_screen_vision_on(monkeypatch):
+    monkeypatch.setattr(config, "LOOK_PREFETCH_EVERY_S", 0.02)
+    g, app, _, _ = make_garbis(FakeBrain())
+    g._on_event(SpeechEvent("start", "mic"))                         # no screenshots coming: vision is off
+    await asyncio.sleep(0.05)
+    assert not app.of("capture_screen")
+    g.mic_speaking = False
+    app.screen = JPEG
+    g.on_screen(0, JPEG)                                             # the app's every-few-seconds one: it's on
+    g._on_event(SpeechEvent("start", "mic"))
+    await asyncio.sleep(0.07)
+    assert len(app.of("capture_screen")) >= 2 and len(g.frames) >= 3
+    g.mic_speaking = False                                           # I stopped talking: so does the grabbing
+    await asyncio.sleep(0.05)
+    n = len(app.of("capture_screen"))
+    await asyncio.sleep(0.05)
+    assert len(app.of("capture_screen")) == n
