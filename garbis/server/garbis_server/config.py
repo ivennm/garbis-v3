@@ -128,12 +128,15 @@ PC_SOUND_TAIL_S = 1.0          # deaf this much longer than the sound
 PC_SOUND_DEAF_MAX_S = 20       # ... but never longer than this for a long one
 PC_SOUND_GUESS_S = 5           # Soundpad didn't say how long it is
 PC_OPENED_LINES = {"low": "Opening {name}, beep.", "high": "Opening {name}."}
+PC_TAB_LINES = {"low": "New tab, beep.", "high": "New tab's open."}
 PC_SEARCHED_LINES = {"low": "Here's what I found, beep.", "high": "It's up."}
 PC_VIDEO_LINES = {"low": "Playing {title}.", "high": "Playing {title}."}
 PC_VIDEO_UNNAMED_LINES = {"low": "Here you go, beep.", "high": "Playing it now."}
 PC_NO_VIDEO_LINES = {"low": "I couldn't find that video, beep.", "high": "I couldn't find that video."}
 PC_NO_APP_LINES = {"low": "I don't see {name} on your PC, beep.", "high": "I don't see {name} on your PC."}
 PC_NO_SOUND_LINES = {"low": "I don't have that sound, beep.", "high": "That sound isn't in Soundpad."}
+PC_NOT_A_SOUND_LINES = {"low": "I don't have a sound called {name}, beep. For a video, say: play {name} on YouTube.",
+                        "high": "I don't have a sound called {name}. For a video, say play {name} on YouTube."}
 PC_SOUNDS_LINES = {"low": "I've got {n} sounds, like {some}.", "high": "{n} sounds, including {some}."}
 PC_UNSURE_LINES = {"low": "I'm not sure that was you. Say it again?", "high": "I'm not certain that was you. Say it again."}
 PC_LEARN_FIRST_LINES = {"low": "I need to know your voice first. Say: garbis, learn my voice.",

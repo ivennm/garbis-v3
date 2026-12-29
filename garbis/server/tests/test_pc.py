@@ -99,6 +99,10 @@ async def ask(g, text, source="mic"):
     ("garbis, turn it up", "media", "volume_up"), ("garbis, play the video", "media", "play"),
     ("garbis, play your favorite song", "loose", ""), ("garbis, show me a good video", "loose", ""), ("garbis, play some music", "loose", ""),
     ("garbis, get a youtube tab going on my computer", "loose", ""),
+    ("hey garbis, open a new chrome tab.", "tab", ""), ("garbis, open another tab", "tab", ""),
+    ("garbis, open a new tab in chrome", "tab", ""), ("garbis, open a new youtube tab", "site", "youtube"),
+    ("garbis, open a new tab and search for pasta recipes", "google", "pasta recipes"),
+    ("garbis, play drums", "maybe_sound", "drums"),
 ])
 def test_requests(text, kind, name):
     got = parse(text, APPS, SOUNDS)
@@ -189,6 +193,24 @@ async def test_soundpad_opened_later_or_not_at_all(rig):
     assert win.done == [("sound", "Bruh")]
     await ask(g, "garbis, play the banana sound")
     assert voice.spoken[-1] == config.PC_NO_SOUND_LINES["low"]
+
+
+async def test_a_renamed_sound_works_right_away(rig):
+    """2026-12-28: renamed to "drums" in Soundpad, asked within the minute: "I can't play drums"."""
+    g, win, voice, brain, _ = rig
+    win.sounds = ["drums", "cue"]                               # the server still has the old list
+    await ask(g, "hey garbis, play drums.")
+    assert win.done == [("sound", "drums")] and voice.spoken == [] and brain.texts == []
+    await ask(g, "hey garbis, play q.")
+    assert win.done[-1] == ("sound", "cue")
+    await ask(g, "garbis, play despacito")
+    assert voice.spoken[-1] == config.PC_NOT_A_SOUND_LINES["low"].format(name="despacito") and len(win.done) == 2
+
+
+async def test_a_new_tab_is_a_page_not_the_chrome_app(rig):
+    g, win, voice, _, _ = rig
+    await ask(g, "hey garbis, open a new chrome tab.")
+    assert win.done == [("open_url", "https://www.google.com/")] and voice.spoken == [config.PC_TAB_LINES["low"]]
 
 
 # ---- who may ask ----

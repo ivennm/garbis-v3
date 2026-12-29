@@ -42,8 +42,11 @@ class PcError(Exception):
 _SMALL = {"the", "my", "a", "an", "app", "application", "program", "sound", "sounds", "effect", "soundbite", "clip"}
 
 
+_LETTERS = {"cue": "q", "queue": "q"}       # whisper writes the letter for a sound called "cue" (2026-12-28)
+
+
 def _words(text: str) -> list[str]:
-    words = _clean(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)).split()      # "OneNote", "TikTok" -> two words
+    words = [_LETTERS.get(w, w) for w in _clean(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)).split()]      # "OneNote", "TikTok" -> two words
     return [w for w in words if w not in _SMALL] or words
 
 
@@ -70,7 +73,7 @@ def find(said: str, names: list[str]) -> Optional[str]:
 # =========================================================
 @dataclass
 class Ask:
-    kind: str                # app | site | video | youtube | google | sound | stop_sound | sounds | next | media | loose
+    kind: str                # app | site | tab | video | youtube | google | sound | maybe_sound | stop_sound | sounds | next | media | loose
     name: str = ""
 
 
@@ -90,6 +93,10 @@ _WEB_SEARCH = (
     re.compile(rf"^{_POLITE}(?:search|look)(?: up| for)* (?P<x>.+) (?:on|in) {_BROWSER}$"),
     re.compile(rf"^{_POLITE}(?:open|go to|pull up|bring up)(?: up)? {_BROWSER}{_AND_SEARCH} (?P<x>.+)$"),
 )
+# a new tab in the default browser. Starting Chrome itself showed the profile picker instead (2026-12-28).
+_TAB = re.compile(rf"^{_POLITE}(?:open|make|give|get|pull up|bring up|start)(?: up)?(?: me)? (?:a |an |the )?(?:new |another |blank |empty )*"
+                  rf"(?:(?P<where>youtube|you tube|{_BROWSER}) )?tab(?: (?:on|in) {_BROWSER})?"
+                  rf"(?: and (?:then )?(?:search|look|google)(?: up| for)* (?P<x>.+))?$")
 _OPEN = re.compile(rf"^{_POLITE}(?P<verb>open|launch|start|run|boot|fire|pull|bring)(?: up)? (?P<x>.+)$")
 _PLAY = re.compile(rf"^{_POLITE}(?:play|put on)(?: me| us)? (?P<x>.+)$")
 _SHOW = re.compile(rf"^{_POLITE}(?:show|find|get|pull up|bring up|open|search|look|watch)(?: me| us)?(?: up| for)* "
@@ -146,6 +153,12 @@ def parse(text: str, apps: list[str], sounds: list[str], videos: bool = False) -
             m = p.match(phrase)
             if m:
                 return Ask(kind, m.group("x"))
+    m = _TAB.match(phrase)
+    if m:
+        youtube = (m.group("where") or "").startswith("you")
+        if m.group("x"):
+            return Ask("youtube" if youtube else "google", m.group("x"))
+        return Ask("site", "youtube") if youtube else Ask("tab")
     m = _PLAY.match(phrase)
     if m:
         x = m.group("x")
@@ -158,7 +171,8 @@ def parse(text: str, apps: list[str], sounds: list[str], videos: bool = False) -
             return Ask("loose") if _VIDEO.search(x) else None     # "play some music"
         if query != x or _VIDEO.search(x) or (len(x.split()) >= 3 and not _NOT_MEDIA.search(x)):
             return Ask("video", query)
-        return None
+        # "play drums": maybe a sound added or renamed since the app's last list (it sends one a minute)
+        return None if _NOT_MEDIA.search(x) else Ask("maybe_sound", x)
     m = _SHOW.match(phrase)
     if m and not re.match(r"(?:at|this|that|your|my|what|how|if|whether|in|into|out)\b", m.group("x")) \
             and not _VAGUE.match(m.group("x")):
@@ -255,7 +269,8 @@ class Pc:
         if msg.get("type") == "pc_status":
             s = self.pcs[conn] = read_status(msg)
             log.info("pc: %s: control %s, %d apps, %d sounds%s", getattr(conn, "device_name", "?"),
-                     "on" if s.allowed else "off", len(s.apps), len(s.sounds), "" if s.soundpad else " (no Soundpad)")
+                     "on" if s.allowed else "off", len(s.apps), len(s.sounds),
+                     f": {', '.join(list(s.sounds)[:20])}" if s.sounds else "" if s.soundpad else " (no Soundpad)")
         elif msg.get("type") == "pc_result":
             owner, fut = self._waiting.get(msg.get("id"), (None, None))
             if fut is not None and owner is conn and not fut.done():
@@ -356,6 +371,9 @@ class Pc:
         elif ask.kind == "site":
             await self.act("open_url", url=SITES[ask.name])
             await self._say(config.PC_OPENED_LINES, name=ask.name.title())
+        elif ask.kind == "tab":
+            await self.act("open_url", url=SITES["google"])
+            await self._say(config.PC_TAB_LINES)
         elif ask.kind == "youtube":
             await self.act("open_url", url="https://www.youtube.com/results?search_query=" + quote_plus(ask.name))
             await self._say(config.PC_SEARCHED_LINES)
@@ -367,8 +385,8 @@ class Pc:
         elif ask.kind == "next":
             self.video += 1
             await self._play_video()
-        elif ask.kind == "sound":
-            await self._sound(ask.name)
+        elif ask.kind in ("sound", "maybe_sound"):
+            await self._sound(ask.name, sure=ask.kind == "sound")
         elif ask.kind == "stop_sound":
             await self.stop_sound()
         elif ask.kind == "sounds":
@@ -405,15 +423,17 @@ class Pc:
         title = spoken_title(v.title)
         await self._say(config.PC_VIDEO_LINES if title else config.PC_VIDEO_UNNAMED_LINES, title=title)
 
-    async def _sound(self, name: str):
-        if not self.status.sounds:
-            await self.act("status")                          # Soundpad was opened since the last list
+    async def _sound(self, name: str, sure: bool = True):
+        """`sure`: I said "sound", or it matched one. Otherwise it may be anything ("play despacito")."""
+        if find(name, list(self.status.sounds)) is None:
+            await self.act("status")                          # opened, added or renamed since the last list
         s = self.status
-        if not s.soundpad:
-            raise PcError("no_soundpad")
         title = find(name, list(s.sounds))
         if title is None:
-            await self._say(config.PC_NO_SOUND_LINES)
+            if sure and not s.soundpad:
+                raise PcError("no_soundpad")
+            await self._say(config.PC_NO_SOUND_LINES if sure else config.PC_NOT_A_SOUND_LINES,
+                            name=name if is_clean(name) else "that")
             return
         now = time.monotonic()
         secs = s.sounds[title] or config.PC_SOUND_GUESS_S
@@ -427,8 +447,7 @@ class Pc:
         log.info("pc: sound %r (%.0f s)", title, secs)
 
     async def _list_sounds(self):
-        if not self.status.sounds:
-            await self.act("status")
+        await self.act("status")                              # with the names as they are now
         s = self.status
         if not s.soundpad:
             raise PcError("no_soundpad")

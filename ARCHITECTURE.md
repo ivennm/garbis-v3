@@ -472,7 +472,8 @@ until "Let Garbis control this PC" is turned on in its tray menu or settings. `/
   and "none" means he answers normally.
 - **Videos:** SearXNG's YouTube engine; the first result is opened after pausing what's playing. "Not that one" within
   3 min: the next result.
-- **Sounds:** played on the speakers and the mic (Soundpad does both), with no words. Until it ends (20 s at most) he
+- **New tab:** a Google page in the default browser; starting Chrome itself can show its profile picker.
+- **Sounds:** a name he doesn't know refreshes the list first (sounds get renamed). Played on the speakers and the mic (Soundpad does both), with no words. Until it ends (20 s at most) he
   ignores everything he hears except "stop" (which also stops the sound) and "garbis ..." surely from me.
 - **Who:** my learned voice, positively matched; "maybe you" isn't enough here. Never the call, chat or guests.
 
