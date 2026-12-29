@@ -397,6 +397,9 @@ class Garbis:
         self._last_sir_turn = -100                     # locked in: the last turn that kept a "sir" (SIR_EVERY_TURNS)
         self.last_turn_end = 0.0
         self.mic_speaking = False
+        self.turn_end = None                           # turn_end.TurnEnd, set by main.py (None = a fixed pause)
+        self._early: Optional[tuple[int, asyncio.Task]] = None   # (pause id, whisper on the phrase so far)
+        self._waited_s = config.MIC_END_SILENCE_MS / 1000       # the pause before my last phrase counted as done
         self.last_talk_at = -1e9                       # monotonic: the last phrase anyone said (mic or call)
         self.recent_comments: list[str] = []           # his last constant-watch comments (WATCH_RECENT_KEEP)
         self.mic_muted = False
@@ -687,6 +690,7 @@ class Garbis:
             # while Garbis talks, react to "stop" faster
             seg.end_silence_ms = (config.STOP_END_SILENCE_MS if self.turn
                                   else config.MIC_END_SILENCE_MS)
+            seg.pause_ms = config.TURN_CHECK_MS if self.turn_end is not None and self.turn is None else 0
         if source == "desktop" and self._desktop_muted():
             seg.discard()            # that's Garbis's own voice coming back through loopback
             return
@@ -721,14 +725,52 @@ class Garbis:
                 self._prefetch = self._spawn(self._prefetch_frames())
             if self.turn is None:
                 self.ui.set_state("listen", "mic")
+        elif ev.kind == "pause":
+            self._on_pause(ev)
         elif ev.kind == "noise":
+            self._take_early(0)
             self.mic_speaking = False
             if self.turn is None:
                 self.ui.set_state("idle")
         else:
             self.mic_speaking = False
             self.last_talk_at = time.monotonic()
+            self._waited_s = ev.waited_s
+            ev.text = self._take_early(ev.pause_id)
             self._spawn(self._on_utterance(ev, time.monotonic()))
+
+    def _on_pause(self, ev: SpeechEvent):
+        """I stopped for a moment: start whisper on what I've said so far, and judge whether I'm done (turn_end.py)."""
+        self._take_early(0)                          # I went on after an earlier pause: that text is only half of it
+        self._early = (ev.pause_id, asyncio.create_task(self.stt.transcribe(ev.audio)))
+        self._spawn(self._judge_pause(ev))
+
+    async def _judge_pause(self, ev: SpeechEvent):
+        p = await self.turn_end.finished(ev.audio)
+        if p is None or self.turn is not None:
+            return
+        if p >= config.TURN_DONE:
+            self.segmenters[ev.source].settle(ev.pause_id, True)
+        elif p <= config.TURN_NOT_DONE and len(ev.audio) >= config.TURN_HOLD_MIN_S * 16000:
+            self.segmenters[ev.source].settle(ev.pause_id, False, config.MIC_HOLD_SILENCE_MS)
+
+    def _take_early(self, pause_id: int) -> Optional[asyncio.Task]:
+        """The transcription started in that pause; one from any other pause is dropped."""
+        early, self._early = self._early, None
+        if early is None:
+            return None
+        if pause_id and early[0] == pause_id:
+            return early[1]
+        early[1].cancel()
+        return None
+
+    async def _transcribe(self, ev: SpeechEvent) -> str:
+        if ev.text is not None:
+            try:
+                return await ev.text
+            except Exception as e:
+                log.warning("early transcription failed (%s: %s)", type(e).__name__, e)
+        return await self.stt.transcribe(ev.audio)
 
     # =========================================================
     # Deciding what to do with a finished phrase
@@ -874,7 +916,7 @@ class Garbis:
             return                                   # mic gets priority on whisper
         # who's talking runs on the CPU while whisper runs on the GPU (~22 ms, so it's always done first)
         who_task = asyncio.ensure_future(self.voices.identify(ev.audio)) if self.voices is not None else None
-        text = await self.stt.transcribe(ev.audio)
+        text = await self._transcribe(ev)
         t_stt = time.monotonic()
         who = await self._who(who_task)
 
@@ -1816,7 +1858,8 @@ class Garbis:
                     log.info("Garbis: (skipped a sentence the word filter caught)")
                     continue
                 try:
-                    audio = await self.voice.synthesize(s, self.brain.mode)
+                    # the first clip is the one I'm waiting for; the rest are made while he talks
+                    audio = await self.voice.synthesize(s, self.brain.mode, fast=not kept)
                 except Exception as e:
                     log.warning("TTS error: %s", e)
                     continue
@@ -2177,7 +2220,7 @@ class Garbis:
                 if config.SHOW_TIMINGS:
                     log.info("[timing] you stopped talking -> heard: %.2fs | server first words: %.2fs | "
                              "voice: %.2fs | total: %.2fs (+%.2fs waiting to be sure you finished)",
-                             heard, first_text, first_audio, total, config.MIC_END_SILENCE_MS / 1000)
+                             heard, first_text, first_audio, total, self._waited_s)
         turn.spoken.append(sentence)
         log.info("Garbis: %s", sentence)
 

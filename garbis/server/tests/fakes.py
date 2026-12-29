@@ -256,7 +256,7 @@ class FakeVoice:
         self.spoken: list[str] = []
         self.modes: list[str] = []          # mode passed with each sentence (picks the voice)
 
-    async def synthesize(self, text, mode="low"):
+    async def synthesize(self, text, mode="low", fast=False):
         self.spoken.append(text)
         self.modes.append(mode)
         return FAKE_MP3

@@ -34,6 +34,7 @@ from .session import SessionManager
 from .stt import Transcriber
 from .transcript import Transcript
 from .tts import Voice, fixed_lines
+from .turn_end import TurnEnd
 from .twitch import ChatReader, Twitch
 from .viewers import Viewers
 from .voices import Voices
@@ -95,6 +96,9 @@ class Server:
             voices=self.voices, switches=state.get("switches"), on_switches_changed=self._save_state,
             longterm=self.longterm,
         )
+        turn_end = TurnEnd()                                       # am I done talking, or just pausing?
+        if await asyncio.to_thread(turn_end.load):
+            self.garbis.turn_end = turn_end
         self.sessions.handler = self.garbis
         self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)
         self.chat.on_event = self.announcer.push

@@ -31,44 +31,49 @@ class Voice:
         self._skip_until = 0.0                       # local voice failed: edge-tts only until then
         self.cache_dir = Path(cache_dir)
 
-    def _cache_path(self, text: str) -> Path:
-        key = hashlib.sha1(f"{config.LOCAL_VOICE_CACHE_TAG}|{text}".encode()).hexdigest()
+    def _cache_path(self, text: str, steps: int = 0) -> Path:
+        tag = config.LOCAL_VOICE_CACHE_TAG + (f"-fast{steps}" if steps else "")
+        key = hashlib.sha1(f"{tag}|{text}".encode()).hexdigest()
         return self.cache_dir / f"{key}.mp3"
 
     def _cacheable(self, text: str) -> bool:
         return len(text.split()) <= config.VOICE_CACHE_MAX_WORDS
 
-    def cached(self, text: str) -> bytes | None:
-        path = self._cache_path(text)
+    def cached(self, text: str, steps: int = 0) -> bytes | None:
+        path = self._cache_path(text, steps)
         try:
             return path.read_bytes() if self._cacheable(text) and path.exists() else None
         except OSError:
             return None
 
-    def _store(self, text: str, audio: bytes):
+    def _store(self, text: str, audio: bytes, steps: int = 0):
         if not self._cacheable(text):
             return
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            tmp = self._cache_path(text).with_suffix(".tmp")
+            path = self._cache_path(text, steps)
+            tmp = path.with_suffix(".tmp")
             tmp.write_bytes(audio)
-            tmp.replace(self._cache_path(text))
+            tmp.replace(path)
         except OSError as e:
             log.warning("voice cache: couldn't save (%s)", e)
 
     def uses_local(self, mode: str) -> bool:
         return bool(self.url) and mode in config.LOCAL_VOICE_MODES
 
-    async def synthesize(self, text: str, mode: str = config.DEFAULT_MODE) -> bytes:
-        """`mode` picks the voice (config.VOICES): regular and locked in sound different."""
+    async def synthesize(self, text: str, mode: str = config.DEFAULT_MODE, fast: bool = False) -> bytes:
+        """`mode` picks the voice (config.VOICES): regular and locked in sound different.
+        `fast`: someone is waiting for this clip (LOCAL_VOICE_FAST_STEPS). Kept apart in the cache, so a full-quality
+        clip is always used when there is one."""
         if self.uses_local(mode):
-            audio = self.cached(text)
+            steps = config.LOCAL_VOICE_FAST_STEPS if fast else 0
+            audio = self.cached(text) or (self.cached(text, steps) if steps else None)
             if audio:
                 return audio
             if time.monotonic() >= self._skip_until:
-                audio = await self._local(text)
+                audio = await self._local(text, steps)
                 if audio:
-                    self._store(text, audio)
+                    self._store(text, audio, steps)
                     return audio
         return await self._edge(text, mode)
 
@@ -99,9 +104,10 @@ class Voice:
             if audio:
                 self._store(text, audio)
 
-    async def _local(self, text: str) -> bytes | None:
+    async def _local(self, text: str, steps: int = 0) -> bytes | None:
         try:
-            r = await self.client.post(self.url + "/tts", json={"text": text})
+            body = {"text": text, "steps": steps} if steps else {"text": text}
+            r = await self.client.post(self.url + "/tts", json=body)
             r.raise_for_status()
             if r.content:
                 return r.content

@@ -206,6 +206,10 @@ TTS_BITRATE = 48000            # edge-tts default mp3 is 24 kHz / 48 kbit/s; use
 LOCAL_VOICE_URL = os.getenv("GARBIS_LOCAL_VOICE_URL", "")
 LOCAL_VOICE_MODES = {"high"}
 LOCAL_VOICE_TIMEOUT_S = float(os.getenv("GARBIS_LOCAL_VOICE_TIMEOUT_S", "6"))   # one sentence; then edge-tts
+# 2026-12-29: the first clip of a reply is the one I wait for, so it's made in fewer steps (7, 10 and 12 have a tuned
+# schedule in F5; 8 doesn't). Short lines: 0.7 s instead of 1.6 s, same words, same match to Ryan's voice. The rest of
+# the reply is made while he talks, at the service's own VOICE_STEPS (16). 0 = no difference.
+LOCAL_VOICE_FAST_STEPS = int(os.getenv("GARBIS_LOCAL_VOICE_FAST_STEPS", "7"))
 LOCAL_VOICE_CONNECT_S = 1.0    # LAN: PC off or service down shows up here, not after the full timeout
 LOCAL_VOICE_RETRY_S = 60       # after a failure, edge-tts only for this long (no wait on every sentence)
 # Short lines in the local voice are kept on disk (tts.Voice): callouts and openers play at once instead of after
@@ -223,6 +227,16 @@ VAD_END_THRESHOLD = 0.35       # lower threshold to stay "in speech" (hysteresis
 SPEECH_CONFIRM_MS = 160        # this much real speech before it counts as someone talking
 MIC_END_SILENCE_MS = 550       # how long you pause before Garbis decides you're done
 DESKTOP_END_SILENCE_MS = 700
+# 2026-12-29: my mic only, while he isn't talking (turn_end.py). This far into a pause whisper starts on what I've said
+# so far and Smart Turn judges whether I'm done: clearly done = he answers right away, clearly not ("tell me about
+# the, um") = he waits longer, unsure = MIC_END_SILENCE_MS. On 24 finished and 24 cut-off test phrases, 0.9 ended
+# 20 of the finished ones early and 5 of the cut-off ones.
+TURN_MODEL = DATA_DIR / "models" / "smart-turn.onnx"
+TURN_CHECK_MS = 250
+TURN_DONE = 0.9
+TURN_NOT_DONE = 0.2
+TURN_HOLD_MIN_S = 1.0          # shorter than this never waits longer: it scored "Why?" as unfinished (0.01)
+MIC_HOLD_SILENCE_MS = 900
 MIN_UTTERANCE_MS = 250         # shorter than this = cough/click, ignored
 MAX_UTTERANCE_S = 20
 PRE_ROLL_MS = 300              # audio kept from just before speech starts (so the first word isn't clipped)

@@ -140,3 +140,16 @@ def test_fixed_lines_cover_callouts_and_openers():
     lines = tts.fixed_lines("high")
     assert "Taking damage. Get to cover." in lines and "One moment." in lines
     assert not any("{" in line for line in lines)
+
+
+# ---- the first clip of a reply is made in fewer steps (2026-12-29) ----
+
+async def test_the_awaited_clip_is_made_faster_and_kept_apart():
+    seen, handler = counting()
+    v, edge = make_voice(handler)
+    fast = await v.synthesize("On your left.", "high", fast=True)
+    assert f'"steps":{config.LOCAL_VOICE_FAST_STEPS}'.encode() in seen[0]
+    assert await v.synthesize("On your left.", "high", fast=True) == fast and len(seen) == 1
+    full = await v.synthesize("On your left.", "high")
+    assert b"steps" not in seen[1]
+    assert await v.synthesize("On your left.", "high", fast=True) == full and len(seen) == 2   # full quality wins
