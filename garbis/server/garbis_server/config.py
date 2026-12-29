@@ -85,7 +85,8 @@ VOICE_PITCH = "+50Hz"
 VOICES = {
     "low": {"voice": VOICE, "rate": VOICE_RATE, "pitch": VOICE_PITCH},
     # 2026-12-13: back to the original +70% / -10Hz (the 12-10 change to +55% / -7Hz didn't sound like him)
-    "high": {"voice": "en-GB-RyanNeural", "rate": "+70%", "pitch": "-10Hz"},
+    # 2026-12-28: +70% -> +30%, "less sped up" (only the stand-in now: the local clone is slower too, voice_server.py)
+    "high": {"voice": "en-GB-RyanNeural", "rate": "+30%", "pitch": "-10Hz"},
 }
 # =========================
 # OBS (obs.py, 2026-12-28): its WebSocket server on the streaming PC (Tools > WebSocket Server Settings)
@@ -208,7 +209,7 @@ LOCAL_VOICE_CONNECT_S = 1.0    # LAN: PC off or service down shows up here, not 
 LOCAL_VOICE_RETRY_S = 60       # after a failure, edge-tts only for this long (no wait on every sentence)
 # Short lines in the local voice are kept on disk (tts.Voice): callouts and openers play at once instead of after
 # ~2 s of F5. Change the tag when the voice changes (reference clip, steps, speed, model), so old clips aren't used.
-LOCAL_VOICE_CACHE_TAG = os.getenv("GARBIS_LOCAL_VOICE_CACHE_TAG", "f5-ryan-16-pad")
+LOCAL_VOICE_CACHE_TAG = os.getenv("GARBIS_LOCAL_VOICE_CACHE_TAG", "f5-ryan-calm-16")
 VOICE_CACHE_DIR = DATA_DIR / "voice_cache"
 VOICE_CACHE_MAX_WORDS = 12
 VOICE_PREWARM_IDLE_S = 5.0          # fixed lines are made only after he's been idle this long

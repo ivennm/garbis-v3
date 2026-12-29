@@ -7,7 +7,7 @@ The model and the reference clip are local files, so the voice never changes unl
     GET  /health                                  -> {"ok": true, "steps": 32, ...}
 
 One request at a time (the GPU does one sentence at a time anyway); others wait their turn.
-Settings come from the environment: VOICE_PORT, VOICE_STEPS, VOICE_SPEED, VOICE_DEVICE, VOICE_MODEL_DIR,
+Settings come from the environment: VOICE_PORT, VOICE_STEPS, VOICE_SPEED, VOICE_REF, VOICE_DEVICE, VOICE_MODEL_DIR,
 VOICE_HALF (1 = fp16 model: 2.2x faster on the RTX 3060; keep 0 on the GTX 1650, where fp16 is 4x slower).
 
 The model files are local (VOICE_MODEL_DIR, default ./models), never fetched at startup:
@@ -40,8 +40,11 @@ def _load_wav(path, *a, **kw):
 torchaudio.load = _load_wav
 
 HERE = Path(__file__).resolve().parent
-REF_AUDIO = str(HERE / "ryan-ref.wav")
-# What Ryan says in ryan-ref.wav (F5 needs the words of the reference clip).
+# 2026-12-28: "less sped up". ryan-ref.wav is Ryan at +70% (~25 chars/s) and F5 copies its pace; ryan-ref-calm.wav is the
+# same clip at 75% speed, same pitch (ffmpeg atempo=0.75). Don't use VOICE_SPEED for this: the extra room at 0.72 made
+# him add words from the clip ("Not you. You're far ahead..."). VOICE_REF=ryan-ref.wav brings the old voice back.
+REF_AUDIO = str(HERE / os.getenv("VOICE_REF", "ryan-ref-calm.wav"))
+# What Ryan says in the clip (F5 needs the words of the reference clip).
 REF_TEXT = ("Right, so the quickest fix is to restart the router, then check if the lights come back. "
             "If that doesn't work, it's probably your ISP, not you.")
 PORT = int(os.getenv("VOICE_PORT", "8770"))
@@ -108,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self._json(200, {"ok": model is not None, "steps": STEPS, "half": HALF, "speed": SPEED, "pad": PAD_S,
+            self._json(200, {"ok": model is not None, "steps": STEPS, "half": HALF, "speed": SPEED, "ref": Path(REF_AUDIO).name, "pad": PAD_S,
                              "device": DEVICE, "busy": lock.locked()})
         else:
             self._json(404, {"error": "not found"})
