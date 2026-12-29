@@ -6,6 +6,13 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Soundpad } from './soundpad'
 
+let pipes = 0
+/** A path nobody listens on yet: a real named pipe on Windows, a Unix socket (the same thing to Node) elsewhere. */
+const pipePath = (): string =>
+  process.platform === 'win32'
+    ? `\\\\.\\pipe\\garbis-test-${process.pid}-${++pipes}`
+    : join(mkdtempSync(join(tmpdir(), 'garbis-')), 'pipe')
+
 describe('Soundpad', () => {
   const XML =
     '<?xml version="1.0"?><Soundlist><Sound index="1" url="C:\\s\\bruh.mp3" artist="" title="Bruh" duration="0:02"/>' +
@@ -14,9 +21,9 @@ describe('Soundpad', () => {
   let server: Server | undefined
   afterEach(() => server?.close())
 
-  /** A stand-in for Soundpad's pipe: a Unix socket works the same way in Node. */
+  /** A stand-in for Soundpad's pipe. */
   async function pipe(answer: (cmd: string) => string): Promise<{ pad: Soundpad; asked: string[] }> {
-    const path = join(mkdtempSync(join(tmpdir(), 'garbis-')), 'pipe')
+    const path = pipePath()
     const asked: string[] = []
     server = createServer((s) => {
       s.on('error', () => undefined)
@@ -27,7 +34,7 @@ describe('Soundpad', () => {
         setTimeout(() => s.write(a.slice(40) || '\0'), 20)
       })
     })
-    await new Promise<void>((r) => server!.listen(path, r))
+    await new Promise<void>((resolve, reject) => server!.once('error', reject).listen(path, resolve))
     return { pad: new Soundpad(path), asked }
   }
 
@@ -41,6 +48,6 @@ describe('Soundpad', () => {
   it('says so when Soundpad refuses or is closed', async () => {
     const { pad } = await pipe((c) => (c.startsWith('GetSoundlist') ? XML : 'R-404: not found'))
     await expect(pad.play('Bruh')).rejects.toThrow('R-404')
-    await expect(new Soundpad('/nonexistent/pipe').sounds()).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(new Soundpad(pipePath()).sounds()).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

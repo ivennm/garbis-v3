@@ -457,7 +457,7 @@ opening, loads the model and the prompt at once; with an app open he then says "
 
 ## 8n. PC control (added 2026-12-28)
 
-`pc.py` + the app's `main/pc.ts` and `main/soundpad.ts`, `CONTROL_PLAN.md` step 2. Windows app only (0.1.9 on), and off
+`pc.py` + the app's `main/pc.ts` and `main/soundpad.ts`, `CONTROL_PLAN.md` step 2. Windows app only (0.1.10 on), and off
 until "Let Garbis control this PC" is turned on in its tray menu or settings. `/health` has `pc`: true when it can be used.
 
 - **Protocol:** the app sends `pc_status` (allowed, Start menu apps, Soundpad sounds; on connecting, then once a minute
