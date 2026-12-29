@@ -10,6 +10,7 @@ edge-tts==7.3.1
 python-dotenv==1.2.4
 requests==2.34.2
 httpx==0.28.1                 # internet search (SearXNG)
+websockets==17.4              # OBS (obs.py); uvicorn[standard] uses it too
 sherpa-onnx==2.0.4            # who's talking (voices.py); model: tools/get_voice_model.sh
 pillow==13.0.0                # constant watch: screenshots shrunk to 1280 px for scene looks (watch.py)
 

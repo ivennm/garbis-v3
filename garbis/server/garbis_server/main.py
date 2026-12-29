@@ -22,6 +22,8 @@ from .conversation import Garbis
 from .longterm import LongTerm
 from .memory import Memory
 from .moderation import FLAGS_FILE, Moderator
+from .obs import MicGuard, Obs, Scenes
+from .ready import Ready
 from .remote import RemotePlayer, RemoteUI
 from .reminders import Reminders
 from .tasks import Tasks
@@ -61,6 +63,7 @@ class Server:
         self.voices = Voices()
         self.garbis: Garbis | None = None
         self.moderator: Moderator | None = None
+        self.obs: Obs | None = None               # OBS on the streaming PC (OBS_HOST), or None
         self._bg: set[asyncio.Task] = set()
         self._reprime_needed = False
 
@@ -95,6 +98,14 @@ class Server:
         self.chat.on_event = self.announcer.push
         self._spawn(self.announcer.run())
         self._spawn(self.garbis.watchdog())
+        ready = Ready(self.garbis, has_app=lambda: self.sessions.active is not None)   # model loaded, "I'm online"
+        self.garbis.on_app = ready.on_app
+        self._spawn(ready.run())
+        if config.OBS_HOST:                                        # scenes by voice, muted-mic warning
+            self.obs = Obs()
+            self.garbis.obs = Scenes(self.obs, self.garbis)
+            self.garbis.on_mic_speech = MicGuard(self.obs, self.garbis).spoke
+            self._spawn(self.obs.run())
         self.watcher = Watcher(self.garbis, has_app=lambda: self.sessions.active is not None)   # constant watch
         self._spawn(self.watcher.run())
         self.garbis.game_notes = self.watcher.game_notes          # League: he knows the game when I ask
@@ -209,6 +220,7 @@ async def health():
         "model": server.brain.model if server.brain else None,
         "stt_device": server.stt.device,
         "stt_url": server.stt.url,
+        "obs": server.obs.connected.is_set() if server.obs else None,
         "active_device": active.device_name if active else None,
         "memory_exchanges": server.memory.exchanges,
         "twitch_chat": server.chat.connected,

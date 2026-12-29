@@ -413,6 +413,9 @@ class Garbis:
         self.hud_crops: dict[str, bytes] = {}         # latest HUD crops from the app (RAM only), box id -> PNG
         self.hud_at = 0.0
         self.hud_reader = None                         # crops -> callouts.Hud | None (phase 3); None = not yet
+        self.obs = None                                # obs.Scenes, set by main.py (OBS_HOST)
+        self.on_mic_speech = None                      # async seconds -> None: I said something, not to him (obs.py)
+        self.on_app = None                             # conn | None -> None: the active app changed (ready.py)
         self.on_hud_read = None                        # async Hud -> None: the watcher's danger callouts (main.py)
         self.game_notes = lambda: ""                   # main.py: what he knows about the game I'm in (watch.py)
         self.comment_now = False                       # I just asked for commentary: the first line comes right away
@@ -648,6 +651,9 @@ class Garbis:
             self.ui.set_state("idle", force=True)      # the new app has no state yet
             self._post_mode()
             self._post_hud()
+        if self.on_app is not None:
+            self.on_app(conn)                          # ready.py loads the model, and keeps trying
+        elif conn is not None:
             if self.mode_status != "loading":          # a mode switch loads its own model
                 self._spawn(self.brain.wake())         # the model may have unloaded while no app was here
 
@@ -910,6 +916,12 @@ class Garbis:
                 called(address) or in_followup):
             kind = None              # "record that" without "garbis": not for him
 
+        if self.obs is not None and ev.source == "mic" and (called(address) or in_followup) and not (
+                kind and kind.startswith(("remind_", "task_"))):
+            ask = self.obs.parse(text)               # OBS scenes; "switch to the chat scene" isn't a chat recap
+            if ask is not None and (ask.explicit or (not kind and called(address))):
+                kind = "obs"
+
         if kind and kind != "voice_who" and not self._owner_spoke(ev.source, who):
             # commands only in my voice (config.OWNER_ONLY_COMMANDS): refused out loud only when said to him
             # and he isn't busy, so a friend's "garbis, lock in" doesn't cut him off mid-sentence
@@ -947,6 +959,15 @@ class Garbis:
                 self._heard("mic", text, "answer")
                 self._spawn(self.moderator.answer(yes))
                 return
+        if ev.source == "mic" and owner and not kind and self.obs is not None and self.obs.awaiting():
+            scene = self.obs.answer(text)            # "which one, Game or Game with chat?" -> "the second one"
+            if scene is not None:
+                self._heard("mic", text, "answer")
+                self._spawn(self.obs.pick(scene))
+                return
+        if (self.on_mic_speech is not None and ev.source == "mic" and owner and not kind and address is None
+                and not in_followup and self.turn is None and not self._room("mic", who)):
+            self._spawn(self.on_mic_speech(len(ev.audio) / 16000))
         if ev.source == "mic" and owner and not kind and self._lt_awaiting():
             yes = answer_of(text)                    # "forget this: ...?" -> "yes" / "no"
             if yes is not None:
@@ -1191,6 +1212,8 @@ class Garbis:
             if task is not None and not task.done():
                 await asyncio.wait([task])
             await self.say([self._mode_line(config.COMMENTARY_LINES[on])])
+        elif kind == "obs":
+            await self.obs.run(text)
         elif kind.startswith("mode_"):
             await self.set_mode(kind.removeprefix("mode_"))
         elif kind == "chat":
@@ -1325,6 +1348,15 @@ class Garbis:
         await asyncio.wait([turn.task])
         if turn.spoken:
             self.overheard.said(" ".join(turn.spoken))
+
+    async def notice(self, line: str, label: str):
+        """One fixed line he says by himself. Not remembered, no follow-up window."""
+        turn = self._start_turn(None, "mic", fixed=[line], event=True, label=label)
+        await asyncio.wait([turn.task])
+
+    async def online(self):
+        """The model is loaded and an app just opened (ready.py)."""
+        await self.notice(self._mode_line(config.ONLINE_LINES), "online")
 
     async def _chat_post(self, text: str):
         """ "garbis, say hi to chat": he writes the message, posts it as the bot, and says what he posted."""

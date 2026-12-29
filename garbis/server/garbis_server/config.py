@@ -31,6 +31,13 @@ OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 # a different value makes Ollama reload the model.
 OLLAMA_NUM_GPU = 99
 OLLAMA_KEEP_ALIVE = "60m"      # keep the model loaded so replies never cold-start
+# ready.py (2026-12-28): loads the model when the brain PC comes on or an app opens, then says ONLINE_LINES
+READY_RETRY_S = 5              # Ollama is off, or the model isn't loaded yet
+READY_CHECK_S = 30             # all good: still loaded?
+READY_TIMEOUT_S = 5            # a PC that's off never answers
+READY_LOAD_S = 180             # the first load after the PC boots took 62 s (cold disk)
+ONLINE_AGAIN_S = 600           # the same device back sooner than this (a wifi drop): he doesn't say it again
+ONLINE_LINES = {"low": "I'm online, beep.", "high": "I'm online, sir."}
 # Models loaded side by side on the brain's GPU (brain.only_loaded). 0 = only one at a time (the 4 GB GTX 1650).
 # 2026-12-10 on the 8 GB RTX 3060 (BIG_UPDATE_PLAN.md phase 4): qwen3:4b-instruct 3.18 GB + qwen3.5:4b 3.13 GB stay
 # loaded together, all on the GPU; a look at a fresh 1280 px frame takes ~1.15 s and a reply started during it
@@ -80,6 +87,35 @@ VOICES = {
     # 2026-12-13: back to the original +70% / -10Hz (the 12-10 change to +55% / -7Hz didn't sound like him)
     "high": {"voice": "en-GB-RyanNeural", "rate": "+70%", "pitch": "-10Hz"},
 }
+# =========================
+# OBS (obs.py, 2026-12-28): its WebSocket server on the streaming PC (Tools > WebSocket Server Settings)
+# =========================
+OBS_HOST = os.getenv("OBS_HOST", "")            # empty = no OBS
+OBS_PORT = int(os.getenv("OBS_PORT", "4455"))
+OBS_PASSWORD = os.getenv("OBS_PASSWORD", "")
+OBS_MIC_INPUT = os.getenv("OBS_MIC_INPUT", "")  # my mic's name in OBS; empty = every microphone source
+OBS_TIMEOUT_S = 5
+OBS_RETRY_S = 15
+OBS_WAIT_S = 3                 # asked while not connected: OBS may have just opened
+OBS_ANSWER_S = 12              # after "which one?"
+OBS_NAMES_MAX = 6              # most scene names read out
+OBS_SWITCHED_LINES = {"low": "Switched to {scene}, beep.", "high": "{scene} is up."}
+OBS_ALREADY_LINES = {"low": "We're already on {scene}, silly.", "high": "Already on {scene}."}
+OBS_CURRENT_LINES = {"low": "You're on {scene}, beep.", "high": "You're on {scene}."}
+OBS_LIST_LINES = {"low": "You've got {scenes}.", "high": "You have {scenes}."}
+OBS_WHICH_LINES = {"low": "Ooh, which one? {scenes}?", "high": "Which one? {scenes}?"}
+OBS_UNKNOWN_LINES = {"low": "I don't see that scene, beep. You've got {scenes}.",
+                     "high": "There's no scene like that. You have {scenes}."}
+OBS_NEVER_MIND_LINES = {"low": "Okay, staying put.", "high": "Staying here, then."}
+OBS_OFFLINE_LINES = {"low": "I can't reach OBS, beep. Is it open?", "high": "I can't reach OBS. Is it open?"}
+OBS_FAILED_LINES = {"low": "OBS wouldn't let me, sorry beep boop.", "high": "OBS refused that one."}
+MUTED_MIC_LINES = {"low": "Psst, your mic's muted on stream!", "high": "Your mic's muted on stream."}
+MUTED_MIC_SPEECH_S = 6.0       # this much talking, not to him ...
+MUTED_MIC_WINDOW_S = 60        # ... within this long
+MUTED_MIC_AGAIN_S = 600        # still muted: say it again after this
+MUTED_MIC_WAIT_S = 15          # wait this long for a gap to say it in
+MUTED_OK_SCENES = ("brb", "starting", "ending", "over", "intermission", "break", "away", "intro", "outro")
+
 TTS_BITRATE = 48000            # edge-tts default mp3 is 24 kHz / 48 kbit/s; used to estimate clip length
 # 2026-12-14: Microsoft dropped en-GB-RyanNeural (it now returns Oliver), so locked in speaks with our own
 # F5-TTS clone of Ryan (garbis/voice/voice_server.py, on the 3060 PC). Empty URL = edge-tts only.

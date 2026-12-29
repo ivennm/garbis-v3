@@ -84,6 +84,12 @@ class FakeBrain:
         self.longs: list[bool] = []                   # long= passed to each stream_sentences call
         self.restored = 0
         self.woken = 0                                # wake() calls (an app connected)
+        self.up = True                                # Ollama answers (ready.py)
+        self.is_loaded = True                         # the talking model is in video memory
+        self.load_fail = False
+        self.loads = 0
+        self.vision_used = False
+        self.vision_lock = asyncio.Lock()
         self.task_parse: dict | None = None            # what parse_task() returns (dynamic commands)
         self.task_instructions: list[str] = []
         self.route_answer = "ANSWER"                  # what decide() says (ANSWER / LOOK / SEARCH / HEARD)
@@ -186,6 +192,17 @@ class FakeBrain:
 
     async def restore(self):
         self.restored += 1
+
+    async def loaded(self):
+        if not self.up:
+            raise ConnectionError("ollama down")
+        return self.is_loaded
+
+    async def load(self):
+        self.loads += 1
+        if self.load_fail:
+            raise ConnectionError("ollama down")
+        self.is_loaded = True
 
     async def wake(self):
         self.woken += 1

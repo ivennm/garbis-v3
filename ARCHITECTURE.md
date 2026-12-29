@@ -436,6 +436,25 @@ funny". A few cue words spot one (`tasks.command`, no model); `brain.parse_task`
 - "what are your commands", "stop the woof woof one" (by words, else the last), "clear all your commands".
   Saved in `data/tasks.json`.
 
+## 8l. OBS (added 2026-12-28)
+
+`obs.py`, `CONTROL_PLAN.md` step 1. The server connects to OBS's own WebSocket server (obs-websocket 5, port 4455) on
+the streaming PC; set `OBS_HOST` / `OBS_PASSWORD` in `server/.env`. No app involved. OBS closed: it retries every 15 s
+and nothing else changes. `/health` has `obs`: true / false / null (not set up).
+
+- **Scenes by voice** (mine only, with "garbis"): "switch to BRB", "go back to the last scene", "what scene am I on?",
+  "what scenes do I have?". No model: `parse()` spots it, `find()` matches the name to OBS's own list, read again for
+  every command. Without the word "scene" / "OBS" the name must really be one of the scenes. Two fit: "Which one?", and
+  the answer needs no "garbis".
+- **Muted-mic warning** (`MicGuard`): live, every mic in OBS muted, and 6 s of my talk within a minute that wasn't for
+  him. Once per mute (again after 10 min). Never on a BRB / starting / ending scene. The mic is every microphone
+  source in OBS (one open is enough) unless `OBS_MIC_INPUT` names one.
+
+## 8m. Ready before the first question (added 2026-12-28)
+
+`ready.py` checks Ollama every 5 s until the talking model is loaded, then every 30 s. The brain PC coming on, or an app
+opening, loads the model and the prompt at once; with an app open he then says "I'm online" (pre-written, not in memory).
+
 ## 9. Text for speech
 
 `speech.py` runs on every chunk from the sentence splitter, before edge-tts:
@@ -492,3 +511,5 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-19 | Reminders parsed with regexes, not the model | Times have to be exact, and a command needs no model round trip; a sentence without a time makes him ask when instead of guessing |
 | 2026-12-20 | Dynamic commands read by the talking model, spotted by cue words | Orders are worded differently every time; a regex can't read "tell her I'm gonna pee when you hear her voice", but cue words keep the model call off ordinary talk |
 | 2026-12-20 | Constant watch on qwen3.5:2b (budget 5.6 GB) | 4b vision + talking model + F5 voice didn't fit the 3060: no scene looks (so no comments or callouts) since 12-14 |
+| 2026-12-28 | `ready.py` keeps trying to load the model; "I'm online" is a fixed line said after it | The app connected while the brain PC booted, the only load tried failed, and the first reply took 17 s |
+| 2026-12-28 | Our own small OBS client on `websockets`, not `simpleobsws` | Four message types are enough, and `websockets` was already installed |

@@ -171,16 +171,22 @@ class Brain:
         )
         log.info("brain: prompt cache primed (%d exchanges)", self.memory.exchanges)
 
+    async def loaded(self) -> bool:
+        """Is the talking model in video memory? Raises if Ollama doesn't answer."""
+        ps = await self.client.ps()
+        return _full_name(self.model) in {m.get("name") or m.get("model") for m in ps.get("models", []) or []}
+
+    async def load(self):
+        """Loads the talking model and has it read the prompt, so the next reply is quick. Raises on failure."""
+        await self.warmup()
+        await self.reprime()
+
     async def wake(self):
         """An app connected: load the model now if it unloaded while nobody was around (keep_alive ran out), so the
         first reply doesn't pay for the load (2026-12-19: 7.7 s). Already loaded: nothing to do. Best effort."""
         try:
-            ps = await self.client.ps()
-            loaded = {m.get("name") or m.get("model") for m in ps.get("models", []) or []}
-            if _full_name(self.model) in loaded:
-                return
-            await self.warmup()
-            await self.reprime()
+            if not await self.loaded():
+                await self.load()
         except Exception as e:
             log.warning("brain: wake-up load failed (%s)", e)
 
