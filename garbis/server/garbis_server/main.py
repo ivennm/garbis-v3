@@ -112,6 +112,8 @@ class Server:
         self._spawn(self.watcher.run())
         self.garbis.game_notes = self.watcher.game_notes          # League: he knows the game when I ask
         self.garbis.hud_wanted = self.watcher.in_fortnite          # no HUD crops outside a match
+        self.garbis.hud_league = self.watcher.wants_score          # League: only the score boxes
+        self.garbis.on_score_crops = self.watcher.on_score_crops
         self.garbis.on_hud_read = self.watcher.on_hud              # HUD reads -> danger callouts (phase 5)
         g = self.garbis
         g.reminders = Reminders(config.REMINDERS_FILE)             # "in 5 minutes remind me to ..."

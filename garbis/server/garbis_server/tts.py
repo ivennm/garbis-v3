@@ -92,6 +92,13 @@ class Voice:
                 self._store(text, audio)
         log.info("voice cache: fixed lines ready")
 
+    async def warm(self, text: str):
+        """Makes one line now, so it plays at once later (the next possible scores, watch.py)."""
+        if self.uses_local(config.WATCH_MODE) and time.monotonic() >= self._skip_until and not self.cached(text):
+            audio = await self._local(text)
+            if audio:
+                self._store(text, audio)
+
     async def _local(self, text: str) -> bytes | None:
         try:
             r = await self.client.post(self.url + "/tts", json={"text": text})
@@ -119,7 +126,7 @@ def fixed_lines(mode: str) -> list[str]:
     """Every pre-written line he can say in `mode`: config's {"low": ..., "high": ...} line tables and the callouts.
     Lines with a {name} in them are left out (they're cached the first time they're said)."""
     tables = [getattr(config, k) for k in dir(config) if k.endswith("_LINES") or k == "LOOK_BRIDGES"]
-    tables += list(config.CALLOUT_LINES.values())
+    tables += list(config.CALLOUT_LINES.values()) + list(config.LEAGUE_CALLS.values())
     out: list[str] = []
     for table in tables:
         if not isinstance(table, dict) or mode not in table:

@@ -89,6 +89,16 @@ class Watcher:
         self.league_angle = 0              # where he is in config.LEAGUE_ANGLES
         self.league_ended = False          # the result (or my card) of this match was already said
         self.league_carded = False
+        self.league_feed: dict[str, float] = {}      # feed line -> when it was last on screen
+        self.league_menu_at = -1e9
+        self.score: tuple[int, int] | None = None    # (red, blue), the newest read
+        self.score_clock = 0
+        self.score_called = (0, 0)         # the score he last said
+        self._score_key: bytes | None = None         # how the numbers looked when last read
+        self._score_tries = 0
+        self._score_busy = self._score_calling = False
+        self._score_doubt: tuple[int, int] | None = None
+        self._score_warm: asyncio.Task | None = None
         self._hud_wanted = False           # what sync_hud last told the app
 
     async def run(self):
@@ -104,7 +114,7 @@ class Watcher:
 
     def sync_hud(self):
         """Into a match or out of one (or the last yes got too old): the app starts or stops sending HUD crops."""
-        wanted = self.in_fortnite()
+        wanted = "league" if self.wants_score() else self.in_fortnite()
         if wanted != self._hud_wanted:
             self._hud_wanted = wanted
             self.garbis._post_hud()
@@ -168,6 +178,113 @@ class Watcher:
     def in_league(self) -> bool:
         return time.monotonic() - self.league_at <= config.LEAGUE_MAX_AGE_S
 
+    def wants_score(self) -> bool:
+        return self.in_league() and self.league_match
+
+    async def on_score_crops(self, crops: dict[str, bytes]):
+        """The score boxes, twice a second. The model reads them (~0.4 s) only when the numbers look different."""
+        g = self.garbis
+        if (self._score_busy or not g.switches.get("constant_watch") or not self.wants_score()
+                or g.brain.mode != config.WATCH_MODE or g.mode_status != "ready"):
+            return
+        self._score_busy = True
+        try:
+            t = time.monotonic()
+            key = await asyncio.to_thread(league.score_key, crops)
+            if key is None or not league.score_changed(self._score_key, key):
+                return
+            image = await asyncio.to_thread(league.score_image, crops)
+            raw = await g.brain.scene(image, league.TEXT_PROMPT, 20)
+            if not raw:
+                return                                        # another look has the vision model: the next crop
+            got = league.parse_score(raw, await asyncio.to_thread(league.blue_crop, crops["score_l"]))
+            if got is None:
+                self._score_tries += 1
+                if self._score_tries < config.LEAGUE_SCORE_TRIES:
+                    return
+                log.info("watch: League, couldn't read the score: %r", raw[:60])
+            self._score_tries = 0
+            if got is not None:
+                self.league_at = time.monotonic()
+                log.info("watch: League score %d-%d (%.2f s)", got[0], got[1], time.monotonic() - t)
+                if not self.on_score(*got):
+                    return                                    # doubtful: read it again
+            self._score_key = key
+        except Exception as e:                                # a bad crop must never cost anything else
+            log.warning("watch: score: %s", e)
+        finally:
+            self._score_busy = False
+
+    def on_score(self, red: int, blue: int, clock: int) -> bool:
+        """A score, from the boxes or from a whole screenshot (up to 5 s old). False: doubtful, read it again."""
+        new, old = (red, blue), self.score
+        if old is None or clock < self.score_clock - 30:      # his first look at this match: nothing to call yet
+            fresh = old is None and red + blue <= 1 and clock < 90
+            self.score, self.score_clock, self._score_doubt = new, clock, None
+            self.score_called = (0, 0) if fresh else new
+        elif new == old:
+            self.score_clock, self._score_doubt = max(clock, self.score_clock), None
+            return True
+        elif red < old[0] or blue < old[1] or red + blue - sum(old) > config.LEAGUE_SCORE_JUMP:
+            if self._score_doubt != new:                      # an older screenshot, or a misread number
+                self._score_doubt = new
+                return False
+            if red < old[0] or blue < old[1]:
+                self.score_called = new                       # the score before was the misread one
+            self.score, self.score_clock, self._score_doubt = new, clock, None
+        else:
+            self.score, self.score_clock, self._score_doubt = new, max(clock, self.score_clock), None
+        if self.score != self.score_called and not self._score_calling:
+            self._score_calling = True
+            self.garbis._spawn(self._call_score())
+        elif self.score == self.score_called:
+            self._warm_scores()
+        return True
+
+    async def _call_score(self):
+        """ "Kill! It's 26 to 16." His own chatter is cut off for it; kills during a call come right after it. Never
+        over me or over his answer to me: then it waits a moment, and after that it's old news."""
+        g = self.garbis
+        try:
+            give_up = time.monotonic() + config.LEAGUE_SCORE_WAIT_S
+            while self.score is not None and self.score != self.score_called:
+                now = time.monotonic()
+                if now < g.watch_quiet_until or now > give_up or not g.switches.get("constant_watch"):
+                    self.score_called = self.score
+                    return
+                turn = g.turn
+                if (turn is not None and turn.event and turn.label == "callout" and turn.fixed is None
+                        and not g.mic_speaking and "VICTORY" not in turn.about
+                        and (not g.player.active or g.player.left(turn.id) > config.LEAGUE_CUT_OVER_S)):
+                    await g._cancel_turn()
+                if not self._free(callout=True):
+                    await asyncio.sleep(0.05)
+                    continue
+                kind, score = league.score_call(self.score_called, self.score, self.league_team)
+                self.score_called = self.score
+                self.next_filler_at = max(self.next_filler_at, time.monotonic() + config.LEAGUE_FILLER_S[0])
+                await g.callout(g._pick(f"league_{kind}", config.LEAGUE_CALLS[kind]), score)
+                give_up = time.monotonic() + config.LEAGUE_SCORE_WAIT_S
+        finally:
+            self._score_calling = False
+            self._warm_scores()
+
+    def _warm_scores(self):
+        """Makes "It's 27 to 16." and "It's 26 to 17." now, so the next one plays at once (~1.3 s of voice)."""
+        if self._score_warm is not None:
+            self._score_warm.cancel()
+        warm = getattr(self.garbis.voice, "warm", None)
+        if warm is None or self.score is None:
+            return
+        mine, theirs = self.score[::-1] if self.league_team == "blue" else self.score
+
+        async def run():
+            for a, b in ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2)):
+                while self.garbis.turn is not None or self.garbis.mic_speaking:
+                    await asyncio.sleep(0.2)                  # a real line needs the voice
+                await warm(league.score_words(mine + a, theirs + b))
+        self._score_warm = self.garbis._spawn(run())
+
     def game_notes(self) -> str:
         """What he knows about the game I'm in, for my questions."""
         return config.LEAGUE_NOTES if self.in_league() else ""
@@ -220,7 +337,14 @@ class Watcher:
         if read.clock is not None and (last.clock is None or read.clock < last.clock):       # a new match
             self.league_ended = self.league_carded = False
             last = league.Read()
+            self.league_feed = {}
         facts, now = [], time.monotonic()
+        if read.state == "MENU":
+            self.league_menu_at = now
+            self.score = self._score_key = None                              # the next match starts at 0
+            self.garbis.recent_comments = []
+        elif read.clock is not None:
+            self.on_score(read.red, read.blue, read.clock)                   # kills: _call_score says them
         if read.state in ("WIN", "LOSS"):
             if not self.league_ended:
                 self.league_ended = True
@@ -237,13 +361,16 @@ class Watcher:
                 facts.append("I just died and I'm waiting to respawn")
             elif read.state == "PLAYING" and prev == "DEAD":
                 facts.append("I just respawned and I'm heading back in")
-            facts += [f for f in read.feed if f not in last.feed]             # still up from the last read: said
-            facts += league.news(last, read, self.league_team)
+            facts += [f for f in read.feed
+                      if now - self.league_feed.get(f, -1e9) > config.LEAGUE_FEED_SAME_S]     # still up: said
+            self.league_feed.update((f, now) for f in read.feed)
             if (read.gold or 0) >= config.LEAGUE_AUGMENT_GOLD > (last.gold or 0):
                 facts.append(f"I have {read.gold} gold, enough to buy an augment in base")
             if read.clock is not None:
                 self.league_last = read
         event = bool(facts)
+        if not event and self.league_last.clock is None and now - self.league_menu_at < config.LEAGUE_NO_SCORE_S:
+            return                                            # champion select or loading, not a match yet
         if not event and (read.state not in ("PLAYING", "DEAD") or now < self.next_filler_at):
             return
         if event:
@@ -254,7 +381,7 @@ class Watcher:
                 facts.append("I'm dead, waiting to respawn")
             elif read.enemies >= 2:
                 facts.append("a fight is going on right now")
-        score = league.score_line(read if read.clock is not None else self.league_last, self.league_team)
+        score = league.standing(read if read.clock is not None else self.league_last, self.league_team)
         if score and read.state in ("PLAYING", "DEAD"):
             facts.append(score)
         elif not facts:

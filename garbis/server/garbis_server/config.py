@@ -1241,12 +1241,37 @@ LEAGUE_REPEAT_WORDS = 5            # a line sharing this many words in a row wit
 LEAGUE_PROMPT = ("[Live commentary: you are the play-by-play commentator of my League of Legends match (Wreck the "
                  "Nexus on Roblox), like an esports caster. What you know: {scene}. {angle} Say ONE short, "
                  "energetic line out loud, under 16 words. Use only what you know: never make up names, plays or "
-                 "numbers, and never say who got a kill." + PLAIN + "]")
+                 "numbers, and never say who got a kill. Don't say the score or announce kills: that's done separately." + PLAIN + "]")
+# The score, live (2026-12-28: "it's a few seconds behind"). A screenshot came every 5 s, then the read, the model and
+# the voice. Now the app sends only the score boxes twice a second; a kill gets a ready-made line, no model.
+LEAGUE_SCORE_MS = 500              # the app's screen stream runs at 2 frames a second
+LEAGUE_SCORE_TRIES = 3             # reads of a score that won't parse, until it looks different again
+LEAGUE_SCORE_JUMP = 5              # more kills than this at once: has to be read twice (a misread number)
+LEAGUE_SCORE_WAIT_S = 4            # I'm talking, or he's answering me: a call waits this long, then it's old
+LEAGUE_CUT_OVER_S = 1.2            # his chatter has longer than this left: cut off for the new score
+LEAGUE_FEED_SAME_S = 20            # "Turret destroyed" seen again within this is still the same one
+LEAGUE_NO_SCORE_S = 45             # no score read this long into a match: he talks without one
+LEAGUE_CALLS = {                   # then "It's 26 to 16." The openers are made ahead of time (tts.fixed_lines)
+    "mine": {"high": ("Kill!", "We got one!", "Another one down!", "That's a kill!")},
+    "mine_2": {"high": ("Two kills!", "Two down!")}, "mine_3": {"high": ("Three kills!", "Three down!")},
+    "theirs": {"high": ("They got one.", "We lost one.", "One for them.")},
+    "theirs_2": {"high": ("They got two.", "We lost two.")}, "theirs_3": {"high": ("They got three.", "We lost three.")},
+    "trade": {"high": ("A trade!", "One for one!")}, "fight": {"high": ("Huge fight!", "What a fight!")},
+    "tied": {"high": ("All tied up!", "We're even!")},
+    "first_mine": {"high": ("First blood is ours!",)}, "first_theirs": {"high": ("They got first blood.",)},
+    "lead_mine": {"high": ("We take the lead!", "We're in front!")}, "lead_theirs": {"high": ("They take the lead.",)},
+    # my team not known yet
+    "red_mine": {"high": ("Kill for red!",)}, "red_theirs": {"high": ("Kill for blue!",)},
+    "red_mine_2": {"high": ("Two for red!",)}, "red_theirs_2": {"high": ("Two for blue!",)},
+    "red_mine_3": {"high": ("Three for red!",)}, "red_theirs_3": {"high": ("Three for blue!",)},
+    "red_first_mine": {"high": ("First blood for red!",)}, "red_first_theirs": {"high": ("First blood for blue!",)},
+    "red_lead_mine": {"high": ("Red takes the lead!",)}, "red_lead_theirs": {"high": ("Blue takes the lead!",)},
+}
 LEAGUE_NEWS_ANGLE = "Call what just happened, like it's live."
 LEAGUE_ANGLES = (                  # nothing new on screen: he goes round these, so the lines differ
     "Tell the viewers how the match stands.", "Hype me up for the next fight.", "Tease me a little, as a friend.",
     "Tell my team what matters now: stay together and push for the turret.", "Build the tension for the viewers.",
-    "Ask the viewers who they think will win.", "Say what the next kill would mean for the score.",
+    "Ask the viewers who they think will win.",
     "Remind me to stay alive and heal at spawn when I'm low.",
 )
 LEAGUE_NOTES = (

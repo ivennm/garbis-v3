@@ -37,6 +37,7 @@ class _Clip:
     done: asyncio.Future
     duration: float
     started: bool = False
+    started_at: float = 0.0
 
 
 class RemotePlayer:
@@ -54,6 +55,12 @@ class RemotePlayer:
     @property
     def active(self) -> bool:
         return bool(self._clips)
+
+    def left(self, turn_id: int) -> float:
+        """Seconds of this turn's clips still to play."""
+        now = time.monotonic()
+        return sum(max(0.0, c.duration - (now - c.started_at if c.started else 0.0))
+                   for (t, _), c in self._clips.items() if t == turn_id)
 
     def enqueue(self, turn_id: int, seq: int, text: str, mp3: bytes,
                 on_start: Optional[Callable[[], None]] = None):
@@ -87,7 +94,7 @@ class RemotePlayer:
     def on_clip_started(self, turn_id: int, seq: int):
         clip = self._clips.get((turn_id, seq))
         if clip and not clip.started:
-            clip.started = True
+            clip.started, clip.started_at = True, time.monotonic()
             if clip.on_start:
                 clip.on_start()
 

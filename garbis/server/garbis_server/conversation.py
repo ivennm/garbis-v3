@@ -417,6 +417,8 @@ class Garbis:
         self.pc = None                                 # pc.Pc, set by main.py (apps, videos, sounds on my PC)
         self.on_mic_speech = None                      # async seconds -> None: I said something, not to him (obs.py)
         self.on_app = None                             # conn | None -> None: the active app changed (ready.py)
+        self.hud_league = lambda: False                # main.py: in a League match, the app sends the score boxes
+        self.on_score_crops = None                     # async crops -> None: watch.py reads the score
         self.on_hud_read = None                        # async Hud -> None: the watcher's danger callouts (main.py)
         self.game_notes = lambda: ""                   # main.py: what he knows about the game I'm in (watch.py)
         self.comment_now = False                       # I just asked for commentary: the first line comes right away
@@ -605,6 +607,10 @@ class Garbis:
         if not self.hud_crops:                         # 2026-12-11: app 0.1.6 never sent any, and nothing said so
             log.info("hud: crops arriving (%s)", ", ".join(sorted(crops)))
         self.hud_crops, self.hud_at = crops, time.monotonic()
+        if "score_l" in crops:                         # League of Legends' score (league.SCORE_BOXES)
+            if self.on_score_crops is not None:
+                self._spawn(self.on_score_crops(crops))
+            return
         if self.hud_reader is None or self.on_hud_read is None:
             return
         try:
@@ -619,6 +625,9 @@ class Garbis:
         """Tells the app which HUD rectangles to send, and how often (nothing while constant watch is off,
         or outside a match: the reads would be ignored, and each one is a full-resolution grab on the gaming PC)."""
         from . import hud
+        if self.switches.get("constant_watch") and self.hud_league():
+            self.post({"type": "hud_crops", "every_ms": config.LEAGUE_SCORE_MS, "boxes": league.SCORE_BOXES})
+            return
         wanted = self.switches.get("constant_watch") and self.hud_wanted()
         boxes = (hud.BOXES if config.HUD_READER else config.HUD_BOXES) if wanted else []
         self.post({"type": "hud_crops", "every_ms": config.HUD_EVERY_MS, "boxes": boxes})
@@ -1552,10 +1561,10 @@ class Garbis:
             self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
             self.overheard.said(" ".join(turn.spoken))   # "what did you say about the storm?" later
 
-    async def callout(self, line: str):
-        """A danger callout (watch.py on_hud, phase 5): one pre-written line, no LLM. Not remembered, no follow-up
+    async def callout(self, *lines: str):
+        """A danger callout (watch.py on_hud, phase 5) or a new score: pre-written, no LLM. Not remembered, no follow-up
         window, logged as [callout]."""
-        turn = self._start_turn(None, "mic", fixed=[line], event=True, label="callout")
+        turn = self._start_turn(None, "mic", fixed=list(lines), event=True, label="callout")
         await asyncio.wait([turn.task])
         if turn.spoken:
             self.overheard.said(" ".join(turn.spoken))
@@ -1762,6 +1771,10 @@ class Garbis:
                     continue                                  # "bro said no." -> "Bro said no."
                 if s and turn.known_numbers and league.invents_number(s, turn.about):
                     log.info("Garbis: (dropped made-up number %r)", s)
+                    continue
+                if s and turn.known_numbers and (league.claims(s, turn.about) or (
+                        league.said_before(s, turn.avoid) and "VICTORY" not in turn.about)):
+                    log.info("Garbis: (dropped old news %r)", s)
                     continue
                 if s and turn.avoid and overlaps(s, turn.avoid, turn.avoid_words):
                     log.info("Garbis: (dropped repeat %r)", s)

@@ -540,4 +540,5 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-20 | Constant watch on qwen3.5:2b (budget 5.6 GB) | 4b vision + talking model + F5 voice didn't fit the 3060: no scene looks (so no comments or callouts) since 12-14 |
 | 2026-12-28 | `ready.py` keeps trying to load the model; "I'm online" is a fixed line said after it | The app connected while the brain PC booted, the only load tried failed, and the first reply took 17 s |
 | 2026-12-28 | Our own small OBS client on `websockets`, not `simpleobsws` | Four message types are enough, and `websockets` was already installed |
+| 2026-12-28 | League's score comes from three small boxes twice a second, and kills get ready-made lines | From full screenshots (one per 5 s), the model and a new voice clip, a kill was called 3-8 s late, sometimes with the score before it |
 | 2026-12-28 | PC control is a fixed list of actions, enforced in the app, off by default | A misheard sentence or a wrong model answer can then only open a listed app or an https page, or play a sound |

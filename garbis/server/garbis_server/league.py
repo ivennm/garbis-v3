@@ -3,7 +3,8 @@ League of Legends: Wreck the Nexus on Roblox (2026-12-25), read for commentary (
 
 Asked to describe a fight, the vision model makes things up ("Yasuo vs. Onecchi, 2/3 damage"), but it copies the
 game's own text right (9 of my screenshots, 1920 x 804). So Garbis only looks at the places where the game writes
-what happened, and everything he says comes from there:
+what happened, and everything he says comes from there.
+The score has its own fast way (SCORE_BOXES, score_call): called out about a second after a kill, even mid-sentence.
 
     left feed        "Turret destroyed", "Triple Kill"
     bottom middle    "Respawning in 2.5 seconds"
@@ -198,28 +199,127 @@ def score_line(r: Read, team: str = "") -> str:
     return f"{how}, red team {r.red} kills, blue team {r.blue} kills, {when}"
 
 
-def _side(colour: str, team: str) -> str:
-    return f"the {colour} team" if not team else "my team" if colour == team else "the enemy team"
+def standing(r: Read, team: str = "") -> str:
+    """The match without the kill numbers, for his chatter: by the time he has said a number it can be old (the score
+    has its own calls, score_call)."""
+    if r.red is None or r.blue is None or r.clock is None:
+        return ""
+    when = f"{r.clock // 60} minutes in" if r.clock >= 60 else "the match just started"
+    mine, theirs = (r.blue, r.red) if team == "blue" else (r.red, r.blue)
+    if mine == theirs:
+        return f"it's tied, {when}"
+    much = {True: "far ", False: ""}[abs(mine - theirs) >= 8]
+    who = "my team" if team else "the red team"
+    return f"{who} is {much}{'ahead' if mine > theirs else 'behind'}, {when}"
 
 
-def news(last: Read, r: Read, team: str = "") -> list[str]:
-    """What changed since the last read with a score, biggest first."""
-    if None in (last.red, last.blue, r.red, r.blue):
-        return []
-    out = []
-    red, blue = r.red - last.red, r.blue - last.blue
-    if red < 0 or blue < 0 or red + blue > 15:                  # a misread number
-        return []
-    if red + blue >= 4:
-        out.append(f"a huge team fight just happened, {red + blue} kills at once")
-    if last.red + last.blue == 0 and red + blue:
-        out.append("first blood")
-    for colour, n in (("red", red), ("blue", blue)):
-        if n:
-            out.append(f"{_side(colour, team)} just got {'a kill' if n == 1 else f'{n} kills'}")
-    before, after = last.red - last.blue, r.red - r.blue
-    if after and before * after <= 0 and last.red + last.blue:
-        out.append(f"{_side('red' if after > 0 else 'blue', team)} just took the lead")
-    elif before and not after:
-        out.append("it's all tied up now")
-    return out
+# =========================================================
+# The score, live (2026-12-28): the app sends just these three little boxes twice a second
+# =========================================================
+SCORE_BOXES = [{"id": i, "x": b[0] / _W, "y": b[1] / _H, "w": (b[2] - b[0]) / _W, "h": (b[3] - b[1]) / _H}
+               for i, b in zip(("score_l", "score_clock", "score_r"), _SCORE)]
+_KEY = (40, 30)
+
+
+def score_key(crops: dict[str, bytes]) -> Optional[bytes]:
+    """What the two numbers look like, to notice a change without any model. None: the score isn't on screen (its
+    plate is dark with a few bright strokes; menus and the result screen aren't)."""
+    from PIL import Image, ImageChops
+    key = b""
+    for box in ("score_l", "score_r"):
+        if box not in crops:
+            return None
+        r, g, b = Image.open(io.BytesIO(crops[box])).convert("RGB").split()
+        cells = ImageChops.lighter(ImageChops.lighter(r, g), b).resize(_KEY, Image.BOX).tobytes()
+        bright = sum(c > 130 for c in cells) / len(cells)
+        if sorted(cells)[len(cells) // 2] > 110 or not 0.008 < bright < 0.45:
+            return None
+        key += cells
+    return key
+
+
+def score_changed(a: Optional[bytes], b: bytes) -> bool:
+    return a is None or sum(abs(x - y) > 60 for x, y in zip(a, b)) >= 6
+
+
+def score_image(crops: dict[str, bytes]) -> bytes:
+    """The three boxes side by side, the numbers as big as in text_image."""
+    from PIL import Image
+    tiles = [Image.open(io.BytesIO(crops[i])).convert("RGB") for i in ("score_l", "score_clock", "score_r")]
+    tiles = [p.resize((round(p.width * 120 / p.height), 120), Image.LANCZOS) for p in tiles]
+    row = Image.new("RGB", (sum(p.width + 40 for p in tiles), 120))
+    x = 0
+    for p in tiles:
+        row.paste(p, (x, 0))
+        x += p.width + 40
+    return _jpeg(row)
+
+
+def blue_crop(crop: bytes) -> bool:
+    from PIL import ImageStat
+    r, _, b = ImageStat.Stat(_open(crop)).median
+    return b > r
+
+
+def parse_score(text: str, swapped: bool = False) -> Optional[tuple[int, int, int]]:
+    """ "21 / 08:20 / 20" -> (red, blue, clock seconds). None: anything else."""
+    m = re.match(r"^\W*(\d{1,2})\s*/\s*(\d{1,2}):(\d{2})\s*/\s*(\d{1,2})\W*$", " ".join(text.split()))
+    if not m or int(m[3]) > 59:
+        return None
+    left, right = int(m[1]), int(m[4])
+    return (right, left, int(m[2]) * 60 + int(m[3])) if swapped else (left, right, int(m[2]) * 60 + int(m[3]))
+
+
+_COUNT = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six"}
+
+
+def score_words(mine: int, theirs: int) -> str:
+    return f"It's {mine} to {theirs}."
+
+
+def score_call(old: tuple[int, int], new: tuple[int, int], team: str = "") -> tuple[str, str]:
+    """(which opener in config.LEAGUE_CALLS, "It's 26 to 16.") for (red, blue) then and now. My team's number comes
+    first; red's when he doesn't know my team."""
+    if team == "blue":
+        old, new = old[::-1], new[::-1]
+    mine, theirs = new[0] - old[0], new[1] - old[1]
+    side = "" if team else "red_"
+    lead, was = new[0] - new[1], old[0] - old[1]
+    if not sum(old) and mine + theirs == 1:
+        kind = "first_mine" if mine else "first_theirs"
+    elif not lead:
+        kind = "tied"
+    elif lead * was <= 0 and sum(old):
+        kind = "lead_mine" if lead > 0 else "lead_theirs"
+    elif mine + theirs >= 4:
+        return "fight", score_words(*new)
+    elif mine and theirs:
+        return "trade", score_words(*new)
+    elif mine:
+        kind = "mine" if mine == 1 else f"mine_{mine}"
+    else:
+        kind = "theirs" if theirs == 1 else f"theirs_{theirs}"
+    return (kind if kind == "tied" else side + kind), score_words(*new)
+
+
+# What he may only say when it's in what he was told: the small model kept repeating "Turret just fell." from its own
+# earlier lines, 14 times in one match, and "We did it." a minute after the win (2026-12-28).
+_CLAIMS = (
+    (re.compile(r"\bturret\W?s?\b.{0,20}\b(?:fell|falls|down|destroyed|gone)\b|\b(?:took|take|taken|takes)\b.{0,12}\bturret\b.*\bdown\b|"
+                r"\b(?:took|takes|destroyed) (?:down )?(?:a|the|another|their|our) turret\b", re.I), "turret just fell"),
+    (re.compile(r"\b(?:we|they|team|i|you) (?:just )?(?:got|get|landed|picked up) (?:a|another|two|three|the) kills?\b|"
+                r"\bfirst blood\b", re.I), "kill"),
+    (re.compile(r"\bvictory\b|\bwe (?:did it|won)\b|\b(?:the|that) win\b", re.I), "VICTORY"),
+)
+
+
+def claims(line: str, known: str) -> bool:
+    """Says something happened that he wasn't told."""
+    return any(p.search(line) and fact not in known for p, fact in _CLAIMS)
+
+
+def said_before(line: str, recent: list[str]) -> bool:
+    """The very same words as in one of his last lines (too short for the "words in a row" check)."""
+    def norm(s: str) -> str:
+        return f" {' '.join(re.findall(r'[a-z0-9]+', s.lower().replace(chr(8217), '').replace(chr(39), '')))} "
+    return len(norm(line).split()) > 1 and any(norm(line) in norm(r) for r in recent)
