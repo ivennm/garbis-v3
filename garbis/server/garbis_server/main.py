@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import PROTOCOL_VERSION, __version__, config, store
 from .brain import Brain
+from .camera import Camera
 from .announcer import Announcer
 from .commands import Commands
 from .conversation import Garbis
@@ -110,6 +111,11 @@ class Server:
             self._spawn(self.obs.run())
         self.watcher = Watcher(self.garbis, has_app=lambda: self.sessions.active is not None)   # constant watch
         self._spawn(self.watcher.run())
+        self.garbis.in_game = lambda: self.watcher.in_league() or self.watcher.in_fortnite()
+        if self.obs is not None:                                   # my face, through OBS
+            self.garbis.camera = Camera(self.obs, self.garbis, self.watcher,
+                                        has_app=lambda: self.sessions.active is not None)
+            self._spawn(self.garbis.camera.run())
         self.garbis.game_notes = self.watcher.game_notes          # League: he knows the game when I ask
         self.garbis.hud_wanted = self.watcher.in_fortnite          # no HUD crops outside a match
         self.garbis.hud_league = self.watcher.wants_score          # League: only the score boxes

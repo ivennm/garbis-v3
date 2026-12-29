@@ -12,6 +12,7 @@ requests==2.34.2
 httpx==0.28.1                 # internet search (SearXNG)
 websockets==17.4              # OBS (obs.py); uvicorn[standard] uses it too
 sherpa-onnx==2.0.4            # who's talking (voices.py); model: tools/get_voice_model.sh
+mediapipe==1.5.0              # my face on camera (camera.py), CPU; model: tools/get_face_model.sh
 pillow==13.0.0                # constant watch: screenshots shrunk to 1280 px for scene looks (watch.py)
 
 # CUDA 12 libraries for whisper on the GPU (ctranslate2 needs cuBLAS + cuDNN 9).

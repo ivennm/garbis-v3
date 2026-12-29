@@ -95,6 +95,7 @@ OBS_HOST = os.getenv("OBS_HOST", "")            # empty = no OBS
 OBS_PORT = int(os.getenv("OBS_PORT", "4455"))
 OBS_PASSWORD = os.getenv("OBS_PASSWORD", "")
 OBS_MIC_INPUT = os.getenv("OBS_MIC_INPUT", "")  # my mic's name in OBS; empty = every microphone source
+OBS_CAMERA = os.getenv("OBS_CAMERA", "")        # my webcam's name in OBS; empty = the video device called "...cam..."
 OBS_TIMEOUT_S = 5
 OBS_RETRY_S = 15
 OBS_WAIT_S = 3                 # asked while not connected: OBS may have just opened
@@ -1117,7 +1118,7 @@ VOICE_OFF_LINE = "My voice recognition isn't set up on the server yet."
 # =========================
 # Garbis's own state (not per device): every app shows the same buttons, saved in state.json. What each one does
 # comes in later phases (constant watch: §2, chatty: §3); for now they're switches you can flip and see.
-SWITCHES = ("constant_watch", "chatty")
+SWITCHES = ("constant_watch", "chatty", "camera")
 SWITCH_PHRASES = {                 # "garbis, constant watch on" / "turn off chatty mode" (mic, my voice, "garbis")
     "constant_watch": ("constant watch", "constant watching", "constant what", "constantly watch", "watch mode"),
     "chatty": ("chatty mode", "chatty", "chatter mode", "chatterbox mode", "chattie mode"),
@@ -1127,6 +1128,8 @@ SWITCH_LINES = {
     ("constant_watch", False): {"low": "Constant watch off.", "high": "Constant watch off."},
     ("chatty", True): {"low": "Chatty mode on! Beep boop.", "high": "Chatty mode on."},
     ("chatty", False): {"low": "Chatty mode off. I'll keep it down.", "high": "Chatty mode off."},
+    ("camera", True): {"low": "I can see you now, beep!", "high": "I can see you now."},
+    ("camera", False): {"low": "Okay, not looking at your camera anymore.", "high": "I've stopped watching your camera."},
 }
 CHATTY_MANUAL_HOLD_S = 600         # after I flip chatty myself, he won't switch it on his own for this long (§3)
 
@@ -1367,6 +1370,59 @@ CALLOUT_LINES = {                  # regular = beep boop, locked in = calm butle
 WATCH_QUIET_PHRASES = ("shh", "shhh", "shush", "sh", "quiet down", "stay quiet", "keep quiet", "no comments",
                        "stop commenting", "stop the comments", "zip it")
 WATCH_QUIET_LINES = {"low": "Okay, quiet for a few minutes. Beep.", "high": "Understood. I'll keep quiet for a bit."}
+
+# =========================
+# MY CAMERA (2026-12-28, camera.py): my face once a second through OBS; he says something when I look sleepy
+# =========================
+CAMERA_MODEL = DATA_DIR / "models" / "face_landmarker.task"      # tools/get_face_model.sh
+CAMERA_KINDS = ("dshow_input", "av_capture_input", "macos-avcapture", "v4l2_input")
+CAMERA_EVERY_S = 1.0
+CAMERA_CHECK_S = 10                # is the camera still in the scene that's up?
+CAMERA_WIDTH = 960
+CAMERA_GAP_S = 10                  # no face for this long: start over
+# Measured on labelled faces: eyes shut 0.03-0.08, awake 0.24-0.41, heavy-lidded 0.16-0.24 (so: against my own normal);
+# yawns 0.37-0.86 jaw. Talking opens the jaw too, but not for this long.
+CAMERA_SHUT = 0.12
+CAMERA_SHUT_S = 5                  # a blink is 0.3 s
+CAMERA_YAWN = 0.45
+CAMERA_YAWN_S = 2
+CAMERA_YAWNS_S = 600               # two yawns this close together: sleepy
+CAMERA_SMILE = 0.5
+CAMERA_LAUGH_JAW = 0.25
+CAMERA_LAUGH_S = 3
+CAMERA_FROWN = 0.35                # brows this much lower than my normal
+CAMERA_FROWN_S = 20
+CAMERA_DOWN_DEG = 15               # head tilted down this much more than normal: the keyboard or my phone, not sleep
+CAMERA_LEARN_LOOKS = 120           # faces (seconds) before he knows my normal
+CAMERA_NORMAL_LOOKS = 1800
+CAMERA_DROOP = 0.75                # eyes only this open, against my normal...
+CAMERA_DROOP_S = 90                # ...for this long
+CAMERA_WAIT_S = 20                 # a comment waits this long for a lull
+CAMERA_GAP_ANY_S = 180             # between two comments about my face
+CAMERA_AGAIN_S = {"asleep": 120, "sleepy": 1200, "yawn": 600, "laughing": 900, "frowning": 1200}
+CAMERA_SCENES = {
+    "asleep": "my eyes have been closed for a while, I'm falling asleep in my chair",
+    "sleepy": "I look really sleepy",
+    "yawn": "I just had a big yawn",
+    "laughing": "I'm laughing",
+    "frowning": "I've been frowning at my screen for a while",
+}
+CAMERA_PROMPT = ("[You can see me on my webcam. Right now: {scene}. Say ONE short, natural line to me about it, like a "
+                 "friend sitting next to me who just noticed: tease me a little or check on me. Under 12 words." + PLAIN
+                 + "]")
+CAMERA_LOOK_PROMPT = ("This is a live picture from my webcam. In one short sentence, say what the person is doing and what "
+                      "they're wearing or holding, only what you can clearly see. Don't guess about mood or tiredness. "
+                      "If nobody is there, answer NOBODY.")
+CAMERA_LOOK_WAIT_S = 3
+CAMERA_NOBODY = "an empty chair, I'm not in the picture"
+CAMERA_CONTEXT = ("[You're looking at me through my webcam right now. What you see (\"the person\" is me): {seen}. Answer from "
+                  "that in one or two short sentences, talking to me as \"you\". Don't make up anything you don't see.]\n")
+CAMERA_OFF_LINES = {"low": "I'm not looking at your camera, beep. Say, watch my camera.",
+                    "high": "I'm not watching your camera. Say \"watch my camera\" and I will."}
+CAMERA_CANT_SEE_LINES = {"low": "I can't see your camera, beep. Is it up in OBS?",
+                         "high": "I can't see your camera right now. Is it showing in OBS?"}
+CAMERA_ON_BLIND_LINES = {"low": "Okay, but I can't see your camera yet, beep. Is it up in OBS?",
+                         "high": "It's on, but I can't see your camera yet. Is it showing in OBS?"}
 
 # Chatty mode, switched by Garbis himself (BIG_UPDATE_PLAN.md §3 / phase 7)
 CHATTY_HELP_PHRASES = ("i need help", "need some help", "help me out", "help me here", "help me with this",

@@ -482,6 +482,14 @@ until "Let Garbis control this PC" is turned on in its tray menu or settings. `/
   ignores everything he hears except "stop" (which also stops the sound) and "garbis ..." surely from me.
 - **Who:** my learned voice, positively matched; "maybe you" isn't enough here. Never the call, chat or guests.
 
+## 8o. My camera (added 2026-12-28)
+
+- `camera.py`: "garbis, watch my camera" / "stop watching my camera" flips the `camera` switch (off by default, saved, only my voice; no app button yet). Needs OBS (§8l) and `tools/get_face_model.sh`.
+- **The picture** comes from OBS (`GetSourceScreenshot` of the webcam source, 960 px, once a second), so the app needs nothing new. `OBS_CAMERA`, else the video device with "cam" in its name. Not in the scene that's up: he sees nothing. RAM only, never saved.
+- **The mood** is MediaPipe Face Landmarker on mc-server's CPU (~20-60 ms) + `Mood`, plain rules over time: eyes shut 5 s, a 2 s yawn (two in 10 min = sleepy), eyes under 75% of my own normal for 90 s, laughing, frowning. Head tilted down (keyboard, phone), talking and blinks don't count. He needs about 2 minutes of my face to know my normal.
+- **Comments** go through `Watcher.comment`: a lull, "garbis, quiet", not remembered. At most one per 3 min; sleepy once per 20 min.
+- **Questions** ("how do I look?", "what am I doing on camera?"): one look by the vision model + the mood, answered by the talking model. In regular mode only the mood (the vision model doesn't fit next to it).
+
 ## 9. Text for speech
 
 `speech.py` runs on every chunk from the sentence splitter, before edge-tts:
@@ -542,3 +550,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-28 | Our own small OBS client on `websockets`, not `simpleobsws` | Four message types are enough, and `websockets` was already installed |
 | 2026-12-28 | League's score comes from three small boxes twice a second, and kills get ready-made lines | From full screenshots (one per 5 s), the model and a new voice clip, a kill was called 3-8 s late, sometimes with the score before it |
 | 2026-12-28 | PC control is a fixed list of actions, enforced in the app, off by default | A misheard sentence or a wrong model answer can then only open a listed app or an https page, or play a sound |
+| 2026-12-28 | Sleepiness is measured (face landmarks over time), not asked of the vision model | On 75 labelled faces qwen3.5:2b called nearly everyone SLEEPY, smiling ones too; landmarks put shut eyes at 0.02-0.06 and awake ones at 0.23-0.45, without the GPU |

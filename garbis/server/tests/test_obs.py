@@ -1,5 +1,6 @@
 """obs.py against a fake OBS that speaks the real obs-websocket 5 protocol over a real socket."""
 import asyncio
+import base64
 import json
 import time
 
@@ -24,6 +25,7 @@ class FakeObs:
         self.refuse: set[str] = set()
         self.stuck = False                                  # says OK to StartStream, then never goes live
         self.asked: list[str] = []
+        self.cam_shown, self.shots = True, []
         self.clients = set()
 
     async def __aenter__(self):
@@ -63,8 +65,14 @@ class FakeObs:
             elif kind == "GetInputList":                    # the owner's real setup (2026-12-28)
                 out = {"inputs": [{"inputName": n, "inputKind": k} for n, k in (
                     ("globalMIc", "wasapi_input_capture"), ("mic", "wasapi_input_capture"),
-                    ("desktop", "wasapi_output_capture"), ("webcam", "dshow_input"),
+                    ("desktop", "wasapi_output_capture"), ("switch2", "dshow_input"),
+                    ("webcam", "dshow_input"),
                     ("SE.Live audio wrapper 2", "streamelements_transition_audio_wrapper_source"))]}
+            elif kind == "GetSourceActive":
+                out = {"videoActive": self.cam_shown, "videoShowing": self.cam_shown}
+            elif kind == "GetSourceScreenshot":
+                self.shots.append(data)
+                out = {"imageData": "data:image/jpg;base64," + base64.b64encode(b"a jpeg").decode()}
             elif kind == "GetInputMute":
                 ok = data["inputName"] in self.muted        # "The specified input does not support audio."
                 out = {"inputMuted": self.muted.get(data["inputName"])}

@@ -33,7 +33,7 @@ from collections import deque
 from typing import Callable, Optional
 
 from . import PROTOCOL_VERSION, __version__, commands, config
-from . import league, search
+from . import camera, league, search
 from .reminders import Reminders, when_words
 from . import tasks as tasks_mod
 from .tasks import Tasks
@@ -414,12 +414,14 @@ class Garbis:
         self.hud_at = 0.0
         self.hud_reader = None                         # crops -> callouts.Hud | None (phase 3); None = not yet
         self.obs = None                                # obs.Scenes, set by main.py (OBS_HOST)
+        self.camera = None                             # camera.Camera, set by main.py (needs OBS)
         self.pc = None                                 # pc.Pc, set by main.py (apps, videos, sounds on my PC)
         self.on_mic_speech = None                      # async seconds -> None: I said something, not to him (obs.py)
         self.on_app = None                             # conn | None -> None: the active app changed (ready.py)
         self.hud_league = lambda: False                # main.py: in a League match, the app sends the score boxes
         self.on_score_crops = None                     # async crops -> None: watch.py reads the score
         self.on_hud_read = None                        # async Hud -> None: the watcher's danger callouts (main.py)
+        self.in_game = lambda: False                   # main.py: in a match ("what am I doing?" is about the game)
         self.game_notes = lambda: ""                   # main.py: what he knows about the game I'm in (watch.py)
         self.comment_now = False                       # I just asked for commentary: the first line comes right away
         self.hud_wanted = lambda: True                 # main.py: only in a Fortnite match (watch.in_fortnite)
@@ -1056,9 +1058,10 @@ class Garbis:
                 self._heard("mic", text, "command", who)
                 self._spawn(self._run_command(kind, text, who))
             elif (pc_ask is not None and self.pc.status.allowed and self.pc.sure_owner(self.voices, who)
-                  and not wants_screen(text)):
+                  and not wants_screen(text) and not self._about_camera(text, who)):
                 self._spawn(self._pc_loose(text, t_heard, t_stt, who))
-            elif self.switches.get("constant_watch") and called(address) and commands.watch_quiet(text):
+            elif ((self.switches.get("constant_watch") or self.switches.get("camera")) and called(address)
+                  and commands.watch_quiet(text)):
                 # "garbis, quiet" / "garbis stop" while he's watching: no comments for a few minutes (watch stays on)
                 self._heard("mic", text, "quiet")
                 self._end_conversation()
@@ -1122,6 +1125,10 @@ class Garbis:
         """A question from the mic: exact overheard / search / screen phrases go right away; the rest gets the "let
         him decide" check first (config.DECIDE_ROUTE_PROMPT). In a conversation (follow-ups and replies right after
         he spoke) that check is skipped: it turned "why is that a problem?" and "garbis, watch out" into looks."""
+        if not optional and self._about_camera(text, who):
+            self._heard("mic", text, "camera", who)
+            self._spawn(self._camera_look(text, t_heard, t_stt, who))
+            return
         talking = label == "followup" or time.monotonic() < self.followup_until
         long = wants_long(text) or (talking and self.last_long and not optional)
         # a passing mention ("garbis clipped that", "look at garbis go") still gets the butt-in check first:
@@ -1242,7 +1249,10 @@ class Garbis:
             task = self._watch_mode_task
             if name == "constant_watch" and task is not None and not task.done():
                 await asyncio.wait([task])               # "Locking in, sir." first, then "Constant watch on."
-            await self.say([self._mode_line(config.SWITCH_LINES[(name, state == "on")])])
+            line = config.SWITCH_LINES[(name, state == "on")]
+            if name == "camera" and state == "on" and not (self.camera is not None and await self.camera.check()):
+                line = config.CAMERA_ON_BLIND_LINES
+            await self.say([self._mode_line(line)])
         elif kind.startswith("commentary_"):
             on = kind == "commentary_on"
             self.set_switch("constant_watch", on, by="voice")
@@ -1404,6 +1414,27 @@ class Garbis:
             self.queued = (text, t_heard, who)               # he started saying something meanwhile
         else:
             self._mic_turn(text, t_heard, t_stt, "reply", who=who)
+
+    def _about_camera(self, text: str, who) -> bool:
+        """ "how do I look?", from me. With the camera switch off only when I name the camera: he says it's off."""
+        return (self.camera is not None and self._owner_spoke("mic", who)
+                and camera.asks(text, in_game=self.in_game())
+                and (self.camera.on or re.search(r"\bcam(?:era)?\b|\bwebcam\b|\bsee me\b", text.lower()) is not None))
+
+    async def _camera_look(self, text: str, t_heard: float, t_stt: float, who):
+        """ "garbis, how do I look?": what the camera shows (camera.py), then he answers from that."""
+        if not self.camera.on:
+            await self.say([self._mode_line(config.CAMERA_OFF_LINES)])
+            return
+        self.ui.set_state("think")
+        seen = await self.camera.describe()
+        if self.turn is not None:
+            self.queued = (text, t_heard, who)               # he started saying something meanwhile
+        elif seen is None:
+            await self.say([self._mode_line(config.CAMERA_CANT_SEE_LINES)])
+        else:
+            log.info("camera: %s", seen)
+            self._start_turn(text, "mic", t_heard, t_stt, context=config.CAMERA_CONTEXT.format(seen=seen), who=who)
 
     async def _stop_sound(self):
         try:

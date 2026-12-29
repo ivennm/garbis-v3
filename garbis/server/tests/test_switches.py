@@ -45,16 +45,17 @@ def test_switch_phrases(text, kind):
 
 def test_switches_start_off_or_from_saved_state():
     g, *_ = make_garbis()
-    assert g.switches == {"constant_watch": False, "chatty": False}
+    assert g.switches == {"constant_watch": False, "chatty": False, "camera": False}
     g2, *_ = make_garbis(switches={"chatty": True, "unknown": True})
-    assert g2.switches == {"constant_watch": False, "chatty": True}
+    assert g2.switches == {"constant_watch": False, "chatty": True, "camera": False}
 
 
 def test_welcome_carries_the_switches():
     brain = FakeBrain()
     brain.mode = "high"                                       # constant watch is a locked in thing
     g, *_ = make_garbis(brain, switches={"constant_watch": True})
-    assert g.welcome()["switches"] == {"constant_watch": True, "chatty": False, "chatty_auto": False}
+    assert g.welcome()["switches"] == {"constant_watch": True, "chatty": False, "camera": False,
+                                        "chatty_auto": False}
 
 
 def test_watch_saved_in_regular_mode_starts_off():
@@ -68,8 +69,8 @@ async def test_app_button_flips_a_switch_and_every_app_hears_it():
     g.on_message({"type": "set_switch", "name": "constant_watch", "on": True})
     g.on_message({"type": "set_switch", "name": "chatty", "on": True})
     assert app.of("switches")[-1] == {"type": "switches", "constant_watch": True, "chatty": True,
-                                      "chatty_auto": False}
-    assert saved[-1] == {"constant_watch": True, "chatty": True}
+                                      "camera": False, "chatty_auto": False}
+    assert saved[-1] == {"constant_watch": True, "chatty": True, "camera": False}
     assert voice.spoken == []                                 # buttons are silent
     g.on_message({"type": "set_switch", "name": "nope", "on": True})
     assert "nope" not in g.switches
@@ -80,7 +81,7 @@ async def test_switches_stack():
     g.set_switch("constant_watch", True)
     g.set_switch("chatty", True)
     g.set_switch("constant_watch", False)
-    assert g.switches == {"constant_watch": False, "chatty": True}
+    assert g.switches == {"constant_watch": False, "chatty": True, "camera": False}
 
 
 async def test_by_voice_he_says_so():

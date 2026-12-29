@@ -34,7 +34,7 @@ def match(text: str) -> Optional[str]:
     commentary = commentary_command(phrase)
     if commentary:
         return commentary
-    flip = switch_command(phrase)
+    flip = camera_command(phrase) or switch_command(phrase)
     if flip:
         return flip
     mod = moderation_command(phrase)
@@ -206,6 +206,27 @@ def switch_command(phrase: str) -> Optional[str]:
             continue
         on = _switch(bare.replace(f" {hit} ", " mode " if hit.endswith("mode") else " "))   # "chatty mode" = on
         return None if on is None else f"switch:{name}:{'on' if on else 'off'}"
+    return None
+
+
+_CAMERA = r"(?:(?:my|the) )?(?:camera|webcam|cam|face ?cam|face)"
+_CAMERA_END = r"(?: (?:please|now|for me|again|anymore|garbis))*$"
+_CAMERA_OFF = re.compile(rf"\b(?:(?:stop|quit) (?:watching|looking at)|(?:dont|do not) (?:watch|look at)) (?:me|{_CAMERA})"
+                         rf"(?: (?:on|through) {_CAMERA})?{_CAMERA_END}|\b(?:camera|webcam) (?:watch|watching) off{_CAMERA_END}|"
+                         rf"\b(?:turn off|stop) (?:the )?(?:camera|webcam) (?:watch|watching){_CAMERA_END}")
+_CAMERA_ON = re.compile(rf"\b(?:(?:start )?(?:watch|watching)|keep an eye on) (?:{_CAMERA}|me(?: (?:on|through) {_CAMERA})?)"
+                        rf"{_CAMERA_END}|\b(?:camera|webcam) (?:watch|watching) on{_CAMERA_END}|"
+                        rf"\bturn on (?:the )?(?:camera|webcam) (?:watch|watching){_CAMERA_END}")
+
+
+def camera_command(phrase: str) -> Optional[str]:
+    """ "garbis, watch my camera" / "watch me" -> on, "stop watching me" -> off (camera.py). "Turn off my camera" isn't
+    one: that sounds like the camera itself. "Watch me beat this guy" isn't either."""
+    bare = phrase.replace("'", "")
+    if _CAMERA_OFF.search(bare):
+        return "switch:camera:off"
+    if _CAMERA_ON.search(bare) and not re.search(r"\b(?:you|were|are|been|not|dont|did|why|is|was)\b", bare):
+        return "switch:camera:on"
     return None
 
 
