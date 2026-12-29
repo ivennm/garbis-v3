@@ -107,6 +107,26 @@ OBS_WHICH_LINES = {"low": "Ooh, which one? {scenes}?", "high": "Which one? {scen
 OBS_UNKNOWN_LINES = {"low": "I don't see that scene, beep. You've got {scenes}.",
                      "high": "There's no scene like that. You have {scenes}."}
 OBS_NEVER_MIND_LINES = {"low": "Okay, staying put.", "high": "Staying here, then."}
+# start / end the stream: asked first. No "yes" in the questions, so his own voice in my mic can't answer them.
+OBS_STREAM_WAIT_S = 15         # until OBS is really live / really stopped
+OBS_STREAM_CHECK_S = 0.5
+OBS_START_SCENES = ("stream starting", "starting soon", "starting", "intro")          # put up before going live
+OBS_END_SCENES = ("stream over", "stream ended", "ending", "thanks for watching", "outro")    # before it ends
+OBS_END_SCENE_S = 10           # viewers see that one this long; "garbis, wait" calls it off
+OBS_ENDING_LINES = {"low": "Bye everyone! Ending in {seconds} seconds.", "high": "Ending in {seconds} seconds."}
+OBS_STILL_LIVE_LINES = {"low": "Okay, still live, beep.", "high": "Okay, we're still live."}
+OBS_GO_LIVE_LINES = {"low": "Ooh, go live on {scene}?", "high": "Go live on {scene}?"}
+OBS_GO_LIVE_MUTED_LINES = {"low": "Your mic's muted in OBS, beep. Go live on {scene} anyway?",
+                           "high": "Your mic's muted in OBS. Go live on {scene} anyway?"}
+OBS_END_LINES = {"low": "End the stream? Are you sure?", "high": "End the stream? Are you sure?"}
+OBS_LIVE_LINES = {"low": "We're live, beep boop!", "high": "We're live."}
+OBS_ENDED_LINES = {"low": "Stream's over. Good one!", "high": "The stream's ended."}
+OBS_ALREADY_LIVE_LINES = {"low": "We're already live, silly.", "high": "We're already live."}
+OBS_NOT_LIVE_LINES = {"low": "We're not live, silly.", "high": "We're not live."}
+OBS_STREAM_NO_LINES = {"low": "Okay, I won't.", "high": "Okay, I won't."}
+OBS_LIVE_FAILED_LINES = {"low": "OBS didn't go live, beep. Take a look at it.", "high": "OBS didn't go live. Take a look at it."}
+OBS_END_FAILED_LINES = {"low": "OBS still says we're live, beep. Take a look at it.",
+                        "high": "OBS still says we're live. Take a look at it."}
 OBS_OFFLINE_LINES = {"low": "I can't reach OBS, beep. Is it open?", "high": "I can't reach OBS. Is it open?"}
 OBS_FAILED_LINES = {"low": "OBS wouldn't let me, sorry beep boop.", "high": "OBS refused that one."}
 MUTED_MIC_LINES = {"low": "Psst, your mic's muted on stream!", "high": "Your mic's muted on stream."}

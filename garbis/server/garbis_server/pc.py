@@ -25,7 +25,7 @@ from typing import Optional
 from urllib.parse import quote_plus
 
 from . import config
-from .obs import _POLITE, _TAIL, _WAKE, _clean
+from .obs import _POLITE, _TAIL, _WAKE, _clean, sure_owner
 from .search import SearchError
 from .wordfilter import is_clean
 
@@ -107,7 +107,7 @@ _SOUND = re.compile(r"\b(?:sounds?|sound ?(?:effect|bite|byte)s?)\b")
 _NOT_THAT = re.compile(rf"^{_POLITE}(?:no )?(?:not (?:that|this)(?: one| video)?|(?:that s |thats |that is )?(?:the )?wrong"
                        r"(?: one| video)?|(?:play |try |show me )?(?:the )?(?:next|another|other|different)"
                        r"(?: one| video| result))$")
-_THING = r"(?:the |this |that |my )?(?:video|music|song|movie|youtube|spotify|playback|stream|track|podcast|show)"
+_THING = r"(?:the |this |that |my )?(?:video|music|song|movie|youtube|spotify|playback|track|podcast|show)"
 _MEDIA = (
     ("pause", re.compile(rf"^{_POLITE}(?:pause(?: (?:it|{_THING}))?|stop {_THING})$")),
     ("play", re.compile(rf"^{_POLITE}(?:(?:resume|unpause|continue)(?: (?:it|{_THING}))?|(?:keep|start) playing(?: it)?|"
@@ -330,10 +330,7 @@ class Pc:
         s = self.status
         return parse(text, list(s.apps), list(s.sounds), bool(self.videos) and time.monotonic() < self.videos_until)
 
-    @staticmethod
-    def sure_owner(voices, who) -> bool:
-        """My learned voice, positively. Unsure isn't enough here (other commands let that through)."""
-        return bool(voices is not None and voices.knows_owner and who is not None and who.owner)
+    sure_owner = staticmethod(sure_owner)
 
     async def read(self, text: str) -> Optional[Ask]:
         """A loose request, read by the talking model. None: not a request after all."""

@@ -446,6 +446,11 @@ and nothing else changes. `/health` has `obs`: true / false / null (not set up).
   "what scenes do I have?". No model: `parse()` spots it, `find()` matches the name to OBS's own list, read again for
   every command. Without the word "scene" / "OBS" the name must really be one of the scenes. Two fit: "Which one?", and
   the answer needs no "garbis".
+- **Start / end the stream:** "start the stream", "go live", "end the stream". Needs surely my voice, then he asks
+  ("Go live on stream starting?", and says so if my mic is muted) and only a plain "yes" within 12 s does it. My
+  starting scene goes up before going live; when ending, my "stream over" scene shows for 10 s first, and "garbis,
+  wait" calls it off (`OBS_START_SCENES` / `OBS_END_SCENES`; none like that: the scene stays as it is). OBS accepts
+  the request before Twitch answers, so he says "we're live" only once OBS reports it (15 s at most).
 - **Muted-mic warning** (`MicGuard`): live, every mic in OBS muted, and 6 s of my talk within a minute that wasn't for
   him. Once per mute (again after 10 min). Never on a BRB / starting / ending scene. The mic is every microphone
   source in OBS (one open is enough) unless `OBS_MIC_INPUT` names one.

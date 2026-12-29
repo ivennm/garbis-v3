@@ -22,6 +22,7 @@ class FakeObs:
         self.scenes, self.current = list(SCENES), "Just Chatting"
         self.live, self.muted = True, {"globalMIc": True, "mic": False}
         self.refuse: set[str] = set()
+        self.stuck = False                                  # says OK to StartStream, then never goes live
         self.asked: list[str] = []
         self.clients = set()
 
@@ -55,6 +56,8 @@ class FakeObs:
             elif kind == "SetCurrentProgramScene" and ok:
                 ok = data["sceneName"] in self.scenes
                 self.current = data["sceneName"] if ok else self.current
+            elif kind in ("StartStream", "StopStream") and ok and not self.stuck:
+                asyncio.get_running_loop().call_later(0.03, setattr, self, "live", kind == "StartStream")
             elif kind == "GetStreamStatus":
                 out = {"outputActive": self.live}
             elif kind == "GetInputList":                    # the owner's real setup (2026-12-28)
@@ -75,6 +78,9 @@ async def rig(monkeypatch):
     monkeypatch.setattr(config, "OBS_RETRY_S", 0.02)
     monkeypatch.setattr(config, "OBS_WAIT_S", 0.3)
     monkeypatch.setattr(config, "OBS_MIC_INPUT", "")
+    monkeypatch.setattr(config, "OBS_STREAM_WAIT_S", 0.3)
+    monkeypatch.setattr(config, "OBS_END_SCENE_S", 0.05)
+    monkeypatch.setattr(config, "OBS_STREAM_CHECK_S", 0.01)
     async with FakeObs() as fake:
         obs = Obs("127.0.0.1", fake.port, "secret")
         voices = FakeVoices()
@@ -296,3 +302,138 @@ async def test_only_my_talk_that_is_not_for_him_counts(rig):
     assert said == []
     await hear(g, "i'm pushing the left side")
     await until(lambda: len(said) == 1)
+
+
+# ---- starting and ending the stream ----
+@pytest.mark.parametrize("text, kind", [
+    ("garbis, start the stream", "go_live"), ("hey garbis, can you start streaming please?", "go_live"),
+    ("garbis, go live", "go_live"), ("garbis, go live on twitch", "go_live"), ("garbis, start my stream now", "go_live"),
+    ("garbis, end the stream", "end_stream"), ("garbis, stop streaming", "end_stream"),
+    ("garbis, stop the stream", "end_stream"), ("garbis, end stream for tonight", "end_stream"),
+    ("garbis, turn the stream off", "end_stream"), ("garbis, shut down the livestream", "end_stream"),
+    ("garbis, don't end the stream", None), ("garbis, should I end the stream?", None),
+    ("garbis, when does the stream start?", None), ("garbis, start the stream title over", None),
+    ("garbis, live a little", None), ("garbis, how do I go live?", None), ("garbis, stop", None),
+])
+def test_parse_stream(text, kind):
+    ask = parse(text, SCENES)
+    assert (ask.kind if ask else None) == kind
+
+
+async def say(g, text):
+    await hear(g, text)
+    await asyncio.sleep(0.05)
+    await idle(g)
+
+
+async def test_go_live_after_a_yes(rig):
+    fake, obs, g, app, brain, voice = rig
+    fake.live = False
+    await say(g, "garbis, start the stream")
+    assert voice.spoken == ["Ooh, go live on Starting Soon?"] and "StartStream" not in fake.asked
+    await say(g, "yes")
+    await until(lambda: len(voice.spoken) == 2)
+    assert fake.live and voice.spoken[-1] == config.OBS_LIVE_LINES["low"] and brain.texts == []
+    assert fake.current == "Starting Soon"
+    assert fake.asked.index("SetCurrentProgramScene") < fake.asked.index("StartStream")
+    await say(g, "garbis, go live")
+    assert voice.spoken[-1] == config.OBS_ALREADY_LIVE_LINES["low"]
+
+
+async def test_end_stream_only_on_a_real_yes(rig):
+    fake, obs, g, app, brain, voice = rig
+    await say(g, "garbis, stop the stream")
+    assert voice.spoken == [config.OBS_END_LINES["low"]]
+    for talk in ("okay", "yes but I still want to play one more game", "End the stream? Are you sure?"):
+        assert g.obs.answer(talk) is None                       # talk, or his own question through my mic
+    await say(g, "no, wait")
+    assert voice.spoken[-1] == config.OBS_STREAM_NO_LINES["low"] and fake.live
+    await say(g, "yes")                                         # too late: the question is gone
+    assert "StopStream" not in fake.asked
+    await say(g, "garbis, end the stream")
+    await say(g, "yeah do it")
+    await until(lambda: voice.spoken[-1] == config.OBS_ENDED_LINES["low"])
+    assert not fake.live
+
+
+async def test_a_yes_after_the_question_ran_out_does_nothing(rig, monkeypatch):
+    fake, obs, g, *_ = rig
+    monkeypatch.setattr(config, "OBS_ANSWER_S", 0)
+    await say(g, "garbis, end the stream")
+    await say(g, "yes")
+    assert fake.live and "StopStream" not in fake.asked
+
+
+async def test_stream_needs_surely_my_voice(rig):
+    fake, obs, g, app, brain, voice = rig
+    text = "garbis, end the stream"
+    g.voices.who[text] = Who("", 0.0, 0.33, 1.2)                # maybe me: enough for a scene, not for this
+    await say(g, text)
+    assert voice.spoken == [config.PC_UNSURE_LINES["low"]] and not g.obs.awaiting()
+    del g.voices.who[text]
+    await say(g, text)
+    g.voices.who["yes"] = Who("christy", 0.8, 0.1, 3.0)         # a friend answers for me
+    await say(g, "yes")
+    assert "StopStream" not in fake.asked
+    await hear(g, text, "desktop")
+    await idle(g)
+    assert "StopStream" not in fake.asked
+
+
+async def test_stop_the_stream_while_he_talks(rig):
+    fake, obs, g, app, brain, voice = rig
+    g._start_turn("tell me a story", "mic")
+    await hear(g, "garbis, stop the stream")
+    await until(lambda: g.obs.awaiting())
+    assert voice.spoken[-1] == config.OBS_END_LINES["low"]
+
+
+async def test_muted_mic_is_said_before_going_live_and_failures_are_said(rig):
+    fake, obs, g, app, brain, voice = rig
+    fake.live, fake.stuck, fake.muted = False, True, {"globalMIc": True, "mic": True}
+    await say(g, "garbis, go live")
+    assert voice.spoken[-1].startswith("Your mic's muted")
+    await say(g, "yes")
+    await until(lambda: voice.spoken[-1] == config.OBS_LIVE_FAILED_LINES["low"])
+    fake.refuse = {"StartStream"}
+    await say(g, "garbis, go live")
+    await say(g, "yes")
+    await until(lambda: voice.spoken[-1] == config.OBS_FAILED_LINES["low"])
+    assert not fake.live
+
+
+MINE = ["Scene", "brb", "wemcam", "stream over", "test", "screen-only", "stream starting"]       # the owner's real ones
+
+
+async def test_my_scenes_for_starting_and_ending(rig, monkeypatch):
+    fake, obs, g, app, brain, voice = rig
+    fake.scenes, fake.current, fake.live = list(MINE), "Scene", False
+    await say(g, "garbis, start the stream")
+    assert voice.spoken[-1] == "Ooh, go live on stream starting?" and fake.current == "Scene"      # not before my yes
+    await say(g, "yes")
+    await until(lambda: fake.live)
+    assert fake.current == "stream starting"
+    fake.current = "wemcam"
+    monkeypatch.setattr(config, "OBS_END_SCENE_S", 0.4)
+    await say(g, "garbis, end the stream")
+    await say(g, "yes")
+    await until(lambda: g.obs.ending is not None)
+    assert fake.current == "stream over" and fake.live
+    assert g.obs.answer("no way, thanks for watching guys") is None                    # goodbyes don't call it off
+    await say(g, "garbis, wait")
+    await until(lambda: voice.spoken[-1] == config.OBS_STILL_LIVE_LINES["low"])
+    assert fake.live and fake.current == "wemcam" and "StopStream" not in fake.asked
+    monkeypatch.setattr(config, "OBS_END_SCENE_S", 0.05)
+    await say(g, "garbis, end the stream")
+    await say(g, "yes")
+    await until(lambda: voice.spoken[-1] == config.OBS_ENDED_LINES["low"])
+    assert not fake.live and fake.current == "stream over"
+
+
+async def test_a_refused_scene_still_ends_the_stream(rig):
+    fake, obs, g, app, brain, voice = rig
+    fake.scenes, fake.refuse = list(MINE), {"SetCurrentProgramScene"}
+    await say(g, "garbis, end the stream")
+    await say(g, "yes")
+    await until(lambda: voice.spoken[-1] == config.OBS_ENDED_LINES["low"])
+    assert not fake.live

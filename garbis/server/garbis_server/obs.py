@@ -1,8 +1,10 @@
 """
-OBS (CONTROL_PLAN.md step 1, 2026-12-28): scenes by voice and the muted-mic warning.
+OBS (CONTROL_PLAN.md step 1, 2026-12-28): scenes by voice, starting and ending the stream, the muted-mic warning.
 
     "garbis, switch to BRB" / "change the scene to just chatting" / "go back to the last scene"
     "garbis, what scene am I on?" / "what scenes do I have?"
+    "garbis, start the stream" -> "Go live on stream starting?" -> "yes"      (that scene is put up first)
+    "garbis, end the stream" -> "Are you sure?" -> "yes" -> the "stream over" scene, 10 s, then it ends
 
 Obs      the connection: OBS's own WebSocket server (obs-websocket 5, port 4455). Reconnects quietly forever;
          without OBS everything else carries on.
@@ -166,6 +168,16 @@ class Obs:
     async def live(self) -> bool:
         return bool((await self.request("GetStreamStatus")).get("outputActive"))
 
+    async def set_live(self, on: bool) -> bool:
+        """Starts or ends the stream. OBS says OK before Twitch has answered, so this waits until it's really so."""
+        await self.request("StartStream" if on else "StopStream")
+        end = time.monotonic() + config.OBS_STREAM_WAIT_S
+        while await self.live() != on:
+            if time.monotonic() > end:
+                return False
+            await asyncio.sleep(config.OBS_STREAM_CHECK_S)
+        return True
+
     async def mics(self) -> list[str]:
         """My mic in OBS: OBS_MIC_INPUT, else every microphone source. By kind, not OBS's Mic/Aux slots: mine is a
         source called "mic" while the Mic/Aux one stays muted, and StreamElements fills the other slots with
@@ -242,6 +254,11 @@ def find(said: str, scenes: list[str], least: float = MAYBE) -> list[str]:
     return [s for n, s in scored if n >= best - 0.05]
 
 
+def usual(names: tuple, scenes: list[str]) -> str:
+    """My scene for a moment (config.OBS_START_SCENES / OBS_END_SCENES), "" if I have none like that."""
+    return next((hit[0] for hit in (find(n, scenes, SURE) for n in names) if hit), "")
+
+
 def spoken(scene: str) -> str:
     return " ".join(re.sub(r"[^\w&+' ]+", " ", scene).replace("_", " ").split()) or "that scene"
 
@@ -251,7 +268,7 @@ def spoken(scene: str) -> str:
 # =========================================================
 @dataclass
 class Ask:
-    kind: str                # "switch" | "back" | "choose" | "current" | "list"
+    kind: str                # "go_live" | "end_stream" | "switch" | "back" | "choose" | "current" | "list"
     name: str = ""
     explicit: bool = False   # said "scene" or "OBS": surely about OBS
 
@@ -271,12 +288,35 @@ _CURRENT = re.compile(r"^(?:what|which)(?:s| is)? (?:my |the )?(?:current |obs )
                       r"| is (?:live|up|on|active)| right now| now)*$")
 _LIST = re.compile(r"^(?:(?:what|which) (?:obs )?scenes (?:do i have|are there|have i got|can you (?:use|switch to))|"
                    r"(?:list|read|tell me|what are|name)(?: me)? (?:all )?(?:of )?(?:my |the )?(?:obs )?scenes)$")
+_STREAM = r"(?:the |my |our |this )?(?:live ?)?stream"
+_STREAM_TAIL = re.compile(r"(?: (?:on twitch|for (?:today|tonight|the (?:day|night))|please|for me|now|right now|again|on obs|in obs))+$")
+_GO_LIVE = re.compile(rf"^{_POLITE}(?:(?:start|begin|launch|fire up|turn on)(?: up)? (?:{_STREAM}|(?:live ?)?streaming)|"
+                      rf"(?:start|turn) {_STREAM} (?:up|on)|(?:go|(?:take|put|get|bring) (?:us|me)) live)$")
+_END_STREAM = re.compile(rf"^{_POLITE}(?:(?:stop|end|finish|kill|cut|shut down|shut off|turn off|close) "
+                         rf"(?:{_STREAM}|(?:live ?)?streaming)|(?:shut|turn|cut) {_STREAM} (?:down|off)|"
+                         r"(?:go|take (?:us|me)) offline)$")
+# the whole phrase has to be a yes: he hears bits of talk too, and this can't be undone. "Okay" alone isn't one.
+_YES = r"(?:yes|yeah|yep|yup|yea|sure|absolutely|definitely|do it|go ahead|go for it|go live|start it|end it|im sure)"
+_IS_YES = re.compile(rf"^(?:(?:okay|ok|um|uh|oh) )*{_YES}(?: (?:{_YES}|please|now|sir|man|bro|dude|lets go))*$")
+_IS_NO = re.compile(r"^(?:(?:okay|ok|um|uh|oh) )*(?:no|nope|nah|not|dont|do not|never ?mind|cancel|wait|hold on|stop|forget it)\b")
+
+
+def sure_owner(voices, who) -> bool:
+    """My learned voice, positively. Unsure isn't enough here (other commands let that through)."""
+    return bool(voices is not None and voices.knows_owner and who is not None and who.owner)
+
+
 # what a scene is usually called: enough to say "I can't reach OBS" when he has never seen my list
 _USUAL = {tuple(words(w)) for w in ("brb", "just chatting", "starting soon", "ending", "intro", "outro", "intermission")}
 
 
 def parse(text: str, scenes: list[str]) -> Optional[Ask]:
     phrase = _WAKE.sub("", _clean(text)).strip()
+    stream = _STREAM_TAIL.sub("", phrase)
+    if _GO_LIVE.match(stream):
+        return Ask("go_live")
+    if _END_STREAM.match(stream):
+        return Ask("end_stream")
     explicit = re.search(r"\b(?:scenes?|obs)\b", phrase) is not None
     phrase = _TAIL.sub("", phrase)
     for kind, pattern in (("current", _CURRENT), ("list", _LIST), ("back", _BACK), ("choose", _CHOOSE)):
@@ -303,17 +343,25 @@ class Scenes:
         self.previous = ""                   # the scene before his last switch
         self.options: list[str] = []         # "Which one?" was asked
         self.options_until = 0.0
+        self.ending: Optional[asyncio.Event] = None      # the "stream over" countdown; set = called off
+        self.confirm: Optional[bool] = None  # "Go live?" (True) / "End the stream?" (False) was asked
 
     def parse(self, text: str) -> Optional[Ask]:
         return parse(text, self.obs.scenes)
 
     # ---- "Which one, Game or Game with chat?" ----
     def awaiting(self) -> bool:
-        return bool(self.options) and time.monotonic() < self.options_until
+        if self.ending is not None and not self.ending.is_set():
+            return True
+        return (bool(self.options) or self.confirm is not None) and time.monotonic() < self.options_until
 
     def answer(self, text: str) -> Optional[str]:
-        """My answer to "which one?": a scene, "" for never mind, None if it isn't an answer."""
+        """My answer to "which one?": a scene, "" for never mind, None if it isn't an answer. To "go live?": "yes"."""
         said = _WAKE.sub("", _clean(text)).strip()
+        if self.ending is not None:              # I'm saying goodbye now: only "garbis, wait" calls it off
+            return "" if said != _clean(text) and _IS_NO.match(said) else None
+        if self.confirm is not None:
+            return "yes" if _IS_YES.match(said) else "" if _IS_NO.match(said) else None
         if re.match(r"^(?:no|nope|never ?mind|nothing|none|neither|cancel|forget it)\b", said):
             return ""
         nth = re.match(r"^(?:the )?(first|second|third|last)(?: one)?$", said)
@@ -326,16 +374,32 @@ class Scenes:
 
     async def pick(self, scene: str):
         self.options = []
+        if self.ending is not None:
+            self.ending.set()
+            return
+        if self.confirm is not None:
+            on, self.confirm = self.confirm, None
+            if scene == "yes":
+                await self._do(lambda: self._set_live(on))
+            else:
+                await self._say(config.OBS_STREAM_NO_LINES)
+            return
         if not scene:
             await self._say(config.OBS_NEVER_MIND_LINES)
             return
         await self._do(lambda: self._switch(scene))
 
     # ---- commands ----
-    async def run(self, text: str):
-        self.options = []
+    async def run(self, text: str, who=None):
+        self.options, self.confirm = [], None
         ask = self.parse(text)
-        if ask is not None:
+        if ask is not None and ask.kind in ("go_live", "end_stream"):
+            if not sure_owner(self.g.voices, who):
+                known = self.g.voices is not None and self.g.voices.knows_owner
+                await self._say(config.PC_UNSURE_LINES if known else config.PC_LEARN_FIRST_LINES)
+                return
+            await self._do(lambda: self._ask_live(ask.kind == "go_live"))
+        elif ask is not None:
             await self._do(lambda: self._carry_out(ask))
 
     async def _do(self, action: Callable):
@@ -379,6 +443,64 @@ class Scenes:
         self.previous = now
         log.info("obs: scene %r -> %r", now, scene)
         await self._say(config.OBS_SWITCHED_LINES, scene=spoken(scene))
+
+    async def _ask_live(self, on: bool):
+        if self.ending is not None:
+            return                                           # it's ending already
+        if await self.obs.live() == on:
+            await self._say(config.OBS_ALREADY_LIVE_LINES if on else config.OBS_NOT_LIVE_LINES)
+            return
+        now = await self.obs.scene_list()
+        scene = spoken(usual(config.OBS_START_SCENES, self.obs.scenes) or now)
+        muted = on and await self.obs.mic_muted()
+        self.confirm = on
+        self.options_until = time.monotonic() + 60
+        await self._say(config.OBS_GO_LIVE_MUTED_LINES if muted else config.OBS_GO_LIVE_LINES if on
+                        else config.OBS_END_LINES, scene=scene)
+        self.options_until = time.monotonic() + config.OBS_ANSWER_S
+
+    async def _set_live(self, on: bool):
+        if await self.obs.live() != on:
+            before = await self._put_up(config.OBS_START_SCENES if on else config.OBS_END_SCENES)
+            if not on and before is not None and not await self._countdown(before):
+                return
+        done = await self.obs.live() == on or await self.obs.set_live(on)
+        log.info("obs: stream %s: %s", "start" if on else "end", "done" if done else "OBS didn't do it in time")
+        if done:
+            await self._say(config.OBS_LIVE_LINES if on else config.OBS_ENDED_LINES)
+        else:
+            await self._say(config.OBS_LIVE_FAILED_LINES if on else config.OBS_END_FAILED_LINES)
+
+    async def _put_up(self, names: tuple) -> Optional[str]:
+        """Shows my scene for this moment; returns the one before it. None: I have no such scene (or OBS refused:
+        that's no reason not to start or end)."""
+        try:
+            now = await self.obs.scene_list()
+            scene = usual(names, self.obs.scenes)
+            if scene and scene != now:
+                await self.obs.set_scene(scene)
+                self.previous = now
+                log.info("obs: scene %r -> %r", now, scene)
+            return now if scene else None
+        except ObsError as e:
+            log.warning("obs: couldn't change the scene (%s)", e)
+            return None
+
+    async def _countdown(self, before: str) -> bool:
+        """Viewers see "stream over" for a bit. False: I called it off, so the scene goes back."""
+        self.ending = asyncio.Event()
+        try:
+            await self._say(config.OBS_ENDING_LINES, seconds=config.OBS_END_SCENE_S)
+            try:
+                await asyncio.wait_for(self.ending.wait(), config.OBS_END_SCENE_S)
+            except asyncio.TimeoutError:
+                return True
+        finally:
+            self.ending = None
+        log.info("obs: ending called off")
+        await self.obs.set_scene(before)
+        await self._say(config.OBS_STILL_LIVE_LINES)
+        return False
 
     async def _which(self, scenes: list[str]):
         self.options = list(scenes)

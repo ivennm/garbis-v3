@@ -1013,7 +1013,7 @@ class Garbis:
             turn = self.turn
             if turn is not None:
                 # ---- Garbis is busy (thinking or talking) ----
-                if config.INTERRUPTIONS_ENABLED and is_stop(text) and kind != "pc":     # "stop the music" is for the PC
+                if config.INTERRUPTIONS_ENABLED and is_stop(text) and kind not in ("pc", "obs"):  # "stop the music" / "the stream"
                     self._heard("mic", text, "stop")
                     if turn.event and turn.label == "callout":
                         self.watch_quiet_until = time.monotonic() + config.WATCH_QUIET_S   # no more for a bit
@@ -1248,7 +1248,7 @@ class Garbis:
             if ask is not None:
                 await self.pc.run(ask, who)
         elif kind == "obs":
-            await self.obs.run(text)
+            await self.obs.run(text, who)
         elif kind.startswith("mode_"):
             await self.set_mode(kind.removeprefix("mode_"))
         elif kind == "chat":
