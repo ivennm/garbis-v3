@@ -23,6 +23,7 @@ from .longterm import LongTerm
 from .memory import Memory
 from .moderation import FLAGS_FILE, Moderator
 from .obs import MicGuard, Obs, Scenes
+from .pc import Pc
 from .ready import Ready
 from .remote import RemotePlayer, RemoteUI
 from .reminders import Reminders
@@ -101,6 +102,7 @@ class Server:
         ready = Ready(self.garbis, has_app=lambda: self.sessions.active is not None)   # model loaded, "I'm online"
         self.garbis.on_app = ready.on_app
         self._spawn(ready.run())
+        self.garbis.pc = Pc(self.garbis, active=lambda: self.sessions.active)      # apps, videos, sounds on my PC
         if config.OBS_HOST:                                        # scenes by voice, muted-mic warning
             self.obs = Obs()
             self.garbis.obs = Scenes(self.obs, self.garbis)
@@ -220,6 +222,7 @@ async def health():
         "model": server.brain.model if server.brain else None,
         "stt_device": server.stt.device,
         "stt_url": server.stt.url,
+        "pc": server.garbis.pc.status.allowed if server.garbis and server.garbis.pc else False,
         "obs": server.obs.connected.is_set() if server.obs else None,
         "active_device": active.device_name if active else None,
         "memory_exchanges": server.memory.exchanges,

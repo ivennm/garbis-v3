@@ -14,6 +14,8 @@ const bridge: GarbisBridge = {
   setTrayState: (state) => ipcRenderer.send('tray:state', state),
   captureScreen: (maxWidth) => ipcRenderer.invoke('screen:capture', maxWidth),
   captureHud: (boxes) => ipcRenderer.invoke('hud:capture', boxes),
+  pcStatus: () => ipcRenderer.invoke('pc:status'),
+  runPc: (action, args) => ipcRenderer.invoke('pc:run', action, args),
   onTrayAction: (handler) => {
     const listener = (_e: IpcRendererEvent, action: TrayAction) => handler(action)
     ipcRenderer.on('tray:action', listener)

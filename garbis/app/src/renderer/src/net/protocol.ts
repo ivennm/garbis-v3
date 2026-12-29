@@ -2,6 +2,7 @@
  * Wire format between the app and the server (ARCHITECTURE.md §5).
  * Mirrors server/garbis_server/protocol.py; bump PROTOCOL_VERSION on both sides together.
  */
+import type { PcStatus } from '../../../shared/pc'
 import type { HudBox } from '../../../shared/types'
 
 export const PROTOCOL_VERSION = 1
@@ -66,6 +67,7 @@ export type ServerMessage =
     }
   | { type: 'error'; code: string; message: string }
   | { type: 'capture_screen'; request_id: number }
+  | { type: 'pc_action'; id: number; action: string; args: Record<string, unknown> } // also when not the active app
   | { type: 'hud_crops'; every_ms: number; boxes: HudBox[] } // constant watch: [] = send none
 
 export interface Hello {
@@ -89,6 +91,8 @@ export type ClientMessage =
   | { type: 'longterm_get' }
   | { type: 'longterm_delete'; id: string }
   | { type: 'screen_unavailable'; request_id: number; reason: string }
+  | ({ type: 'pc_status' } & PcStatus) // older servers ignore it
+  | { type: 'pc_result'; id: number; ok: boolean; reason: string }
 
 /** Error codes after which the server closes the socket and retrying won't help. */
 export const REFUSAL_CODES = new Set(['bad_token', 'protocol_mismatch', 'bad_hello'])

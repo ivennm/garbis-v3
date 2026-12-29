@@ -414,6 +414,7 @@ class Garbis:
         self.hud_at = 0.0
         self.hud_reader = None                         # crops -> callouts.Hud | None (phase 3); None = not yet
         self.obs = None                                # obs.Scenes, set by main.py (OBS_HOST)
+        self.pc = None                                 # pc.Pc, set by main.py (apps, videos, sounds on my PC)
         self.on_mic_speech = None                      # async seconds -> None: I said something, not to him (obs.py)
         self.on_app = None                             # conn | None -> None: the active app changed (ready.py)
         self.on_hud_read = None                        # async Hud -> None: the watcher's danger callouts (main.py)
@@ -470,6 +471,15 @@ class Garbis:
                 log.debug("ignored message %r", kind)
         except (KeyError, TypeError, ValueError) as e:
             log.warning("bad %s message: %s", kind, e)
+
+    def on_pc(self, conn, msg: dict):
+        """pc_status / pc_result from any connected app (session.py)."""
+        if self.pc is not None:
+            self.pc.on_message(conn, msg)
+
+    def on_pc_gone(self, conn):
+        if self.pc is not None:
+            self.pc.gone(conn)
 
     def set_chat_off(self, off: bool, tell_app: bool = True):
         """The chat switch (app button or "garbis, turn off chat commands"): no answers to viewers, in chat or
@@ -863,6 +873,19 @@ class Garbis:
             if ev.source == "mic" and self.turn is None and not self.mic_speaking:
                 self.ui.set_state("idle")
             return
+        if self.pc is not None and self.pc.deaf(ev.t_start or t_heard):
+            # a Soundpad sound is playing: it's in my mic and in the desktop audio, so this is probably the sound
+            if ev.source == "mic" and is_stop(text):
+                self._heard("mic", text, "stop")
+                self._spawn(self._stop_sound())
+                if self.turn is not None:
+                    await self._cancel_turn()
+                    self._end_conversation()
+                self.ui.set_state("idle")
+                return
+            if not (ev.source == "mic" and called(addressing(text)) and self.pc.sure_owner(self.voices, who)):
+                log.info("[%s] heard during a sound: %s  -> ignored", ev.source, text)
+                return
         learning = self.voices.learning if self.voices is not None else None
         if learning is not None and learning.source == "any" and not (who is not None and who.owner):
             if ev.source == "mic" and is_stop(text):
@@ -921,6 +944,11 @@ class Garbis:
             ask = self.obs.parse(text)               # OBS scenes; "switch to the chat scene" isn't a chat recap
             if ask is not None and (ask.explicit or (not kind and called(address))):
                 kind = "obs"
+        pc_ask = None                                # apps, videos, sounds on my PC
+        if self.pc is not None and not kind and ev.source == "mic" and called(address):
+            pc_ask = self.pc.parse(text)
+            if pc_ask is not None and pc_ask.kind != "loose":
+                kind = "pc"                          # (pc.py checks it's surely me)
 
         if kind and kind != "voice_who" and not self._owner_spoke(ev.source, who):
             # commands only in my voice (config.OWNER_ONLY_COMMANDS): refused out loud only when said to him
@@ -985,7 +1013,7 @@ class Garbis:
             turn = self.turn
             if turn is not None:
                 # ---- Garbis is busy (thinking or talking) ----
-                if config.INTERRUPTIONS_ENABLED and is_stop(text):
+                if config.INTERRUPTIONS_ENABLED and is_stop(text) and kind != "pc":     # "stop the music" is for the PC
                     self._heard("mic", text, "stop")
                     if turn.event and turn.label == "callout":
                         self.watch_quiet_until = time.monotonic() + config.WATCH_QUIET_S   # no more for a bit
@@ -1018,6 +1046,9 @@ class Garbis:
             if kind:
                 self._heard("mic", text, "command", who)
                 self._spawn(self._run_command(kind, text, who))
+            elif (pc_ask is not None and self.pc.status.allowed and self.pc.sure_owner(self.voices, who)
+                  and not wants_screen(text)):
+                self._spawn(self._pc_loose(text, t_heard, t_stt, who))
             elif self.switches.get("constant_watch") and called(address) and commands.watch_quiet(text):
                 # "garbis, quiet" / "garbis stop" while he's watching: no comments for a few minutes (watch stays on)
                 self._heard("mic", text, "quiet")
@@ -1212,6 +1243,10 @@ class Garbis:
             if task is not None and not task.done():
                 await asyncio.wait([task])
             await self.say([self._mode_line(config.COMMENTARY_LINES[on])])
+        elif kind == "pc":
+            ask = self.pc.parse(text)
+            if ask is not None:
+                await self.pc.run(ask, who)
         elif kind == "obs":
             await self.obs.run(text)
         elif kind.startswith("mode_"):
@@ -1348,6 +1383,24 @@ class Garbis:
         await asyncio.wait([turn.task])
         if turn.spoken:
             self.overheard.said(" ".join(turn.spoken))
+
+    async def _pc_loose(self, text: str, t_heard: float, t_stt: float, who):
+        """Sounds like something to do on my PC, worded freely: the model reads it, or he answers like always."""
+        self.ui.set_state("think")
+        ask = await self.pc.read(text)
+        if ask is not None:
+            self._heard("mic", text, "command", who)
+            await self.pc.run(ask, who)
+        elif self.turn is not None:
+            self.queued = (text, t_heard, who)               # he started saying something meanwhile
+        else:
+            self._mic_turn(text, t_heard, t_stt, "reply", who=who)
+
+    async def _stop_sound(self):
+        try:
+            await self.pc.stop_sound()
+        except Exception as e:
+            log.warning("pc: couldn't stop the sound (%s)", e)
 
     async def notice(self, line: str, label: str):
         """One fixed line he says by himself. Not remembered, no follow-up window."""

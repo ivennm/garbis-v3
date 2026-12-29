@@ -1,4 +1,5 @@
 /** Types shared by the main, preload and renderer processes. */
+import type { PcResult, PcStatus } from './pc'
 
 export interface AppInfo {
   version: string
@@ -22,6 +23,7 @@ export interface Settings {
   startInTray: boolean // launch hidden; Garbis listens from the tray (M4)
   screenVision: boolean // send the main monitor every few seconds so Garbis can look when asked
   chatEnabled: boolean // off: Garbis doesn't read Twitch chat or answer viewers' @garbis messages
+  pcControl: boolean // Windows: Garbis may open apps, videos and sounds here (main/pc.ts checks it)
 }
 
 /** A screenshot of the main monitor for screen vision (JPEG), or why there isn't one. */
@@ -55,6 +57,7 @@ export interface TrayState {
   desktopAudio: boolean
   screenVision: boolean
   chatEnabled: boolean
+  pcControl: boolean | null // null: not on this machine (Mac)
   transcriptOpen: boolean
   constantWatch: boolean // stackable modes (Garbis's own state, from the server)
   chatty: boolean
@@ -69,6 +72,7 @@ export type TrayAction =
   | 'toggle-desktop'
   | 'toggle-screen'
   | 'toggle-chat'
+  | 'toggle-pc'
   | 'toggle-transcript'
   | 'toggle-watch'
   | 'toggle-chatty'
@@ -95,6 +99,9 @@ export interface GarbisBridge {
   /** Screenshot of the main monitor, scaled to at most `maxWidth` px wide. */
   captureScreen(maxWidth: number): Promise<ScreenCapture>
   captureHud(boxes: HudBox[]): Promise<HudCapture>
+  /** PC control: what this PC offers (null: can't here), and doing one thing. */
+  pcStatus(): Promise<PcStatus | null>
+  runPc(action: string, args: unknown): Promise<PcResult>
   /** Returns an unsubscribe function. */
   onTrayAction(handler: (action: TrayAction) => void): () => void
   /** Settings were changed outside the renderer (the tray's "Start in the tray"). */

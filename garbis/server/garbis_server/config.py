@@ -116,6 +116,64 @@ MUTED_MIC_AGAIN_S = 600        # still muted: say it again after this
 MUTED_MIC_WAIT_S = 15          # wait this long for a gap to say it in
 MUTED_OK_SCENES = ("brb", "starting", "ending", "over", "intermission", "break", "away", "intro", "outro")
 
+# =========================
+# PC CONTROL (pc.py, 2026-12-28): apps, videos and sounds on my PC, done by the Garbis app
+# =========================
+PC_TIMEOUT_S = 12              # the app has to answer within this (starting PowerShell takes a second)
+PC_NOT_THAT_ONE_S = 180        # "not that one" after a video means the next result for this long
+PC_VIDEOS_KEEP = 8
+PC_TITLE_WORDS = 10
+PC_SOUNDS_NAMED = 6
+PC_SOUND_TAIL_S = 1.0          # deaf this much longer than the sound
+PC_SOUND_DEAF_MAX_S = 20       # ... but never longer than this for a long one
+PC_SOUND_GUESS_S = 5           # Soundpad didn't say how long it is
+PC_OPENED_LINES = {"low": "Opening {name}, beep.", "high": "Opening {name}."}
+PC_SEARCHED_LINES = {"low": "Here's what I found, beep.", "high": "It's up."}
+PC_VIDEO_LINES = {"low": "Playing {title}.", "high": "Playing {title}."}
+PC_VIDEO_UNNAMED_LINES = {"low": "Here you go, beep.", "high": "Playing it now."}
+PC_NO_VIDEO_LINES = {"low": "I couldn't find that video, beep.", "high": "I couldn't find that video."}
+PC_NO_APP_LINES = {"low": "I don't see {name} on your PC, beep.", "high": "I don't see {name} on your PC."}
+PC_NO_SOUND_LINES = {"low": "I don't have that sound, beep.", "high": "That sound isn't in Soundpad."}
+PC_SOUNDS_LINES = {"low": "I've got {n} sounds, like {some}.", "high": "{n} sounds, including {some}."}
+PC_UNSURE_LINES = {"low": "I'm not sure that was you. Say it again?", "high": "I'm not certain that was you. Say it again."}
+PC_LEARN_FIRST_LINES = {"low": "I need to know your voice first. Say: garbis, learn my voice.",
+                        "high": "I need to know your voice first. Say: garbis, learn my voice."}
+PC_ERROR_LINES = {
+    "off": {"low": "I'm not allowed to touch your PC, beep. Turn on PC control in the app.",
+            "high": "PC control is off. Turn it on in the app."},
+    "no_pc": {"low": "I can't reach your PC, beep.", "high": "I can't reach your PC."},
+    "no_answer": {"low": "Your PC didn't answer, beep.", "high": "Your PC didn't answer."},
+    "no_soundpad": {"low": "Soundpad isn't open, beep.", "high": "Soundpad isn't open."},
+    "no_search": {"low": "I can't search right now, beep.", "high": "I can't search right now."},
+    "nothing_playing": {"low": "Nothing's playing, beep.", "high": "Nothing's playing."},
+    "not_found": {"low": "I can't find that anymore, beep.", "high": "That's not there anymore."},
+    "failed": {"low": "That didn't work, sorry beep boop.", "high": "That didn't work."},
+}
+PC_REQUEST_PROMPT = """I asked you to do something on my PC. Turn it into JSON. Only the JSON, nothing else.
+"do": one of
+  "open_app": open a program (what: its name)
+  "open_site": open a website (what: youtube, twitch, google, netflix, reddit, github, twitter, tiktok, instagram or wikipedia)
+  "play_video": play a video, a song or music (what: words to search YouTube with)
+  "search_youtube": show YouTube search results (what: the words to search)
+  "search_google": show Google search results (what: the words to search)
+  "play_sound": play one of my sound effects (what: its name from this list: {sounds})
+  "pause": pause what's playing
+  "resume": continue what was paused
+  "none": anything else, a question, or something these can't do
+"what": as above, or "" if not needed
+
+Examples:
+put some lofi music on -> {"do": "play_video", "what": "lofi music"}
+i want to watch the new gta trailer on youtube -> {"do": "play_video", "what": "new gta trailer"}
+get chrome going -> {"do": "open_app", "what": "chrome"}
+find me a good pasta recipe in the browser -> {"do": "search_google", "what": "good pasta recipe"}
+go delete the videos on my computer -> {"do": "none", "what": ""}
+show me how your sound works -> {"do": "none", "what": ""}
+turn my pc off -> {"do": "none", "what": ""}
+
+Request: {request}
+JSON:"""
+
 TTS_BITRATE = 48000            # edge-tts default mp3 is 24 kHz / 48 kbit/s; used to estimate clip length
 # 2026-12-14: Microsoft dropped en-GB-RyanNeural (it now returns Oliver), so locked in speaks with our own
 # F5-TTS clone of Ryan (garbis/voice/voice_server.py, on the 3060 PC). Empty URL = edge-tts only.

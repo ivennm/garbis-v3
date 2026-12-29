@@ -141,3 +141,15 @@ class Searcher:
 
     async def close(self):
         await self.client.aclose()
+
+    async def videos(self, query: str) -> list[Result]:
+        """YouTube results in its own order (pc.py). Here `snippet` is the channel; titles aren't filtered."""
+        try:
+            r = await self.client.get(f"{self.url}/search", params={"q": query, "format": "json", "engines": "youtube"},
+                                      timeout=config.SEARCH_TIMEOUT_S)
+            r.raise_for_status()
+            found = r.json().get("results") or []
+        except (httpx.HTTPError, ValueError) as e:
+            raise SearchError(f"{type(e).__name__}: {e}") from e
+        log.info("search: youtube %r -> %d video(s)", query, len(found))
+        return [Result(str(v.get("title") or ""), str(v.get("author") or ""), str(v.get("url") or "")) for v in found]

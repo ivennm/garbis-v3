@@ -57,6 +57,7 @@ class FakeHandler:
         self.audio: list[str] = []
         self.messages: list[dict] = []
         self.active_changes: list = []
+        self.pc: list = []
 
     def welcome(self):
         return {"server_version": "test", "protocol": 1, "mode": "low", "mode_status": "ready"}
@@ -66,6 +67,12 @@ class FakeHandler:
 
     def on_message(self, msg):
         self.messages.append(msg)
+
+    def on_pc(self, conn, msg):
+        self.pc.append((conn.device_name, msg["type"]))
+
+    def on_pc_gone(self, conn):
+        self.pc.append((conn.device_name, "gone"))
 
     def on_screen(self, request_id, jpeg):
         self.audio.append(f"screen {request_id} {len(jpeg)}")
@@ -186,3 +193,20 @@ async def test_screenshot_frames_reach_the_handler(sessions):
     assert sessions.handler.audio == ["screen 7 102"]
     ws.disconnect()
     await t
+
+
+async def test_pc_messages_count_from_the_other_app_too(sessions):
+    """PC control while I talk to him on my phone: the Windows app isn't the active one then."""
+    pc, phone = FakeWS(hello("pc")), FakeWS(hello("phone"))
+    t1 = asyncio.create_task(sessions.handle(pc))
+    await settle()
+    t2 = asyncio.create_task(sessions.handle(phone))
+    await settle()
+    pc.text({"type": "pc_status", "allowed": True})
+    pc.text({"type": "set_mode", "mode": "high"})               # anything else from it is still dropped
+    await settle()
+    assert sessions.handler.pc == [("pc", "pc_status")] and sessions.handler.messages == []
+    pc.disconnect()
+    phone.disconnect()
+    await asyncio.gather(t1, t2)
+    assert ("pc", "gone") in sessions.handler.pc

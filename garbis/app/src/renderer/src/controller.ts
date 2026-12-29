@@ -21,6 +21,7 @@ const MIC_KEYS: (keyof Settings)[] = ['micDeviceId', 'echoCancellation', 'noiseS
 const DESKTOP_KEYS: (keyof Settings)[] = ['desktopAudio', 'desktopDeviceId']
 const LEVEL_INTERVAL_MS = 80
 const DESKTOP_RETRY_MS = 5000
+const PC_STATUS_EVERY_MS = 60_000 // new apps and sounds; only sent when something changed
 const SCREEN_EVERY_MS = 5000 // "always watching": the server keeps only the latest one, in RAM
 // 2026-12-09: 1920 (the most main/index.ts allows). 768 read big text but missed small things: finding one word
 // in a 1080p grid went 0/5 -> 4/5 with qwen3.5:2b (1280 was no better). ~1.5 s more per look on the RTX 3060.
@@ -70,6 +71,7 @@ class Controller {
   private readonly screen = new ScreenStream()
   private hudTimer: ReturnType<typeof setInterval> | null = null
   private hudBusy = false
+  private lastPc = ''
   private readonly onMicLevel = levelMeter('micLevel')
   private readonly onDesktopLevel = levelMeter('desktopLevel')
 
@@ -94,6 +96,7 @@ class Controller {
 
     this.connect()
     setInterval(() => void this.sendScreen(0), SCREEN_EVERY_MS) // runs for the app's lifetime
+    setInterval(() => void this.sendPcStatus(), PC_STATUS_EVERY_MS)
     await this.restartMic()
     await this.restartDesktop()
   }
@@ -108,6 +111,33 @@ class Controller {
 
   async toggleChat(): Promise<void> {
     await this.updateSettings({ chatEnabled: !this.settings.chatEnabled })
+  }
+
+  // ---- PC control (main/pc.ts does the work and checks the setting) ----
+
+  async togglePc(): Promise<void> {
+    await this.updateSettings({ pcControl: !this.settings.pcControl })
+  }
+
+  private async sendPcStatus(): Promise<void> {
+    const status = await window.garbis.pcStatus()
+    if (!status || !this.socket?.ready) return
+    const key = JSON.stringify(status)
+    if (key === this.lastPc) return
+    this.lastPc = key
+    this.socket.send({ type: 'pc_status', ...status })
+  }
+
+  private async runPc(id: number, action: string, args: unknown): Promise<void> {
+    if (action === 'status') {
+      this.lastPc = ''
+      await this.sendPcStatus()
+      this.socket?.send({ type: 'pc_result', id, ok: true, reason: '' })
+      return
+    }
+    const r = await window.garbis.runPc(action, args)
+    this.socket?.send({ type: 'pc_result', id, ok: r.ok, reason: r.ok ? '' : r.reason })
+    if (!r.ok) addEntry('error', `Couldn't do that on this PC (${action}): ${r.reason}`)
   }
 
   private sendChatOff(): void {
@@ -161,6 +191,9 @@ class Controller {
       case 'toggle-chat':
         await this.toggleChat()
         break
+      case 'toggle-pc':
+        await this.togglePc()
+        break
       case 'toggle-transcript':
         await this.togglePanel('transcript')
         break
@@ -184,6 +217,7 @@ class Controller {
       desktopAudio: s.settings?.desktopAudio ?? false,
       screenVision: s.settings?.screenVision ?? false,
       chatEnabled: s.settings?.chatEnabled ?? true,
+      pcControl: this.info.platform === 'win32' ? (s.settings?.pcControl ?? false) : null,
       transcriptOpen: s.panel === 'transcript',
       constantWatch: s.switches.constant_watch,
       chatty: s.switches.chatty,
@@ -211,6 +245,7 @@ class Controller {
     if (changed('volume')) this.out.setVolume(this.settings.volume)
     if (changed('outputDeviceId')) await this.applyOutputDevice()
     if (changed('chatEnabled')) this.sendChatOff()
+    if (changed('pcControl')) void this.sendPcStatus()
   }
 
   // ---- connection ----
@@ -249,6 +284,8 @@ class Controller {
         this.socket?.send({ type: 'longterm_get' }) // older servers ignore it
         this.socket?.send({ type: 'mic_muted', muted: useGarbis.getState().muted })
         this.sendChatOff()
+        this.lastPc = ''
+        void this.sendPcStatus()
         break
       case 'session':
         useGarbis.setState({ active: m.active, activeDevice: m.active_device })
@@ -295,6 +332,9 @@ class Controller {
         break
       case 'capture_screen':
         void this.sendScreen(m.request_id)
+        break
+      case 'pc_action':
+        void this.runPc(m.id, m.action, m.args)
         break
       case 'hud_crops':
         this.setHud(m.boxes, m.every_ms)

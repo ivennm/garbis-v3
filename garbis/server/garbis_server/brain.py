@@ -301,6 +301,19 @@ class Brain:
         )
         return parse_reply(reply["message"]["content"])
 
+    async def pc_request(self, request: str, sounds: list[str]) -> Optional[dict]:
+        """A loosely worded "do this on my PC" (pc.py) as {"do", "what"}. Its own short prompt, no memory. pc.py checks
+        the answer against the real lists before anything happens."""
+        from .pc import parse_reply
+        prompt = (config.PC_REQUEST_PROMPT.replace("{sounds}", ", ".join(sounds[:40]) or "none")
+                  .replace("{request}", request))
+        reply = await self.client.chat(
+            model=self.model, messages=[{"role": "user", "content": prompt}], stream=False, think=False,
+            format="json", keep_alive=config.OLLAMA_KEEP_ALIVE,
+            options=self._options(num_predict=60, temperature=0.0),
+        )
+        return parse_reply(reply["message"]["content"])
+
     async def heard_query(self, heard: str, question: str) -> str:
         """ "look up if she's right": a short web search query from what was overheard (config.HEARD_QUERY_PROMPT)."""
         prompt = config.HEARD_QUERY_PROMPT.replace("{heard}", heard).replace("{question}", question)

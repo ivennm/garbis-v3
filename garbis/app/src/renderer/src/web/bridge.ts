@@ -84,6 +84,8 @@ export function installWebBridge(): void {
     setTrayState: () => undefined,
     captureScreen: async () => ({ ok: false, reason: 'screen vision only works in the desktop app' }),
     captureHud: async () => ({ ok: false, reason: 'screen vision only works in the desktop app' }),
+    pcStatus: async () => null,
+    runPc: async () => ({ ok: false, reason: 'not_windows' }),
     onTrayAction: () => () => undefined,
     onSettingsChanged: (handler) => {
       settingsListeners.add(handler)

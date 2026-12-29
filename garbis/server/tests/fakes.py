@@ -88,6 +88,8 @@ class FakeBrain:
         self.is_loaded = True                         # the talking model is in video memory
         self.load_fail = False
         self.loads = 0
+        self.pc_answer: dict | None = None            # what pc_request() makes of a loose request
+        self.pc_asked: list[str] = []
         self.vision_used = False
         self.vision_lock = asyncio.Lock()
         self.task_parse: dict | None = None            # what parse_task() returns (dynamic commands)
@@ -206,6 +208,10 @@ class FakeBrain:
 
     async def wake(self):
         self.woken += 1
+
+    async def pc_request(self, request, sounds):
+        self.pc_asked.append(request)
+        return self.pc_answer
 
     async def parse_task(self, instruction):
         self.task_instructions.append(instruction)

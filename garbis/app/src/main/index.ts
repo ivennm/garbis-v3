@@ -13,6 +13,7 @@ import appIcon from '../../resources/icon.png?asset'
 import type { AppInfo, HudBox, Layout, Settings, TrayAction, TrayState } from '../shared/types'
 import { setupDesktopAudio } from './desktopAudio'
 import { applyAlwaysOnTop } from './onTop'
+import { pcStatus, runPc } from './pc'
 import { captureHudCrops, captureMainScreen } from './screenCapture'
 import { loadSettings, saveSettings } from './settings'
 import { GarbisTray } from './tray'
@@ -184,6 +185,9 @@ ipcMain.handle('window:layout', (_e, next: Layout) => {
 
 ipcMain.handle('hud:capture', (_e, boxes: unknown) => captureHudCrops(validBoxes(boxes)))
 ipcMain.handle('screen:capture', (_e, maxWidth: number) => captureMainScreen(Math.min(Math.max(Number(maxWidth) || 768, 320), 1920)))
+
+ipcMain.handle('pc:status', () => pcStatus())
+ipcMain.handle('pc:run', (_e, action: unknown, args: unknown) => runPc(action, args))
 
 ipcMain.handle('updates:status', () => updateStatus())
 ipcMain.handle('updates:check', () => checkNow())

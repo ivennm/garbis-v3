@@ -182,6 +182,10 @@ export default function SettingsPanel() {
   const canToggle = useGarbis((s) => s.conn === 'online' && s.active)
   const devices = useDevices()
   const [draft, setDraft] = useState<Settings | null>(saved)
+  const [isWindows, setIsWindows] = useState(false)
+  useEffect(() => {
+    void window.garbis.appInfo().then((i) => setIsWindows(i.platform === 'win32'))
+  }, [])
 
   const [base, setBase] = useState<Settings | null>(saved)
   useEffect(() => {
@@ -370,6 +374,20 @@ export default function SettingsPanel() {
             </label>
             {draft.screenVision && screenError && <p className="hint error">{screenError}</p>}
           </section>
+
+          {isWindows && (
+            <section>
+              <h2>PC control</h2>
+              <label className="check">
+                <input type="checkbox" checked={draft.pcControl} onChange={(e) => set('pcControl', e.target.checked)} />
+                Let Garbis control this PC{' '}
+                <span className="hint">
+                  (opens apps from your Start menu, web pages and Soundpad sounds, and pauses videos, only when you ask in
+                  your own voice; never terminals, passwords or files)
+                </span>
+              </label>
+            </section>
+          )}
         </>
       )}
 

@@ -31,6 +31,7 @@ const INITIAL: TrayState = {
   desktopAudio: true,
   screenVision: true,
   chatEnabled: true,
+  pcControl: null,
   transcriptOpen: false,
   constantWatch: false,
   chatty: false,
@@ -161,6 +162,16 @@ export class GarbisTray {
         checked: s.chatEnabled,
         click: () => h.action('toggle-chat')
       },
+      ...(s.pcControl === null
+        ? []
+        : [
+            {
+              label: 'Let Garbis control this PC',
+              type: 'checkbox' as const,
+              checked: s.pcControl,
+              click: () => h.action('toggle-pc')
+            }
+          ]),
       {
         label: 'Show transcript',
         type: 'checkbox',

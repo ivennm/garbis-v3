@@ -455,6 +455,27 @@ and nothing else changes. `/health` has `obs`: true / false / null (not set up).
 `ready.py` checks Ollama every 5 s until the talking model is loaded, then every 30 s. The brain PC coming on, or an app
 opening, loads the model and the prompt at once; with an app open he then says "I'm online" (pre-written, not in memory).
 
+## 8n. PC control (added 2026-12-28)
+
+`pc.py` + the app's `main/pc.ts` and `main/soundpad.ts`, `CONTROL_PLAN.md` step 2. Windows app only (0.1.9 on), and off
+until "Let Garbis control this PC" is turned on in its tray menu or settings. `/health` has `pc`: true when it can be used.
+
+- **Protocol:** the app sends `pc_status` (allowed, Start menu apps, Soundpad sounds; on connecting, then once a minute
+  if it changed). The server sends `pc_action` `{id, action, args}` and gets `pc_result` `{id, ok, reason}`. These work
+  from a connected app that isn't the active one too, so I can ask from my phone.
+- **Actions:** `open_app`, `open_url` (https only), `media` (pause, play, next, previous, volume up/down), `sound`,
+  `stop_sound`, `status`. None for raw commands, typing, clicking or files. The app checks the switch and looks up every
+  app and sound itself; terminals, system tools, uninstallers and password managers are never on the list. No fake key
+  presses (anti-cheat): Windows media sessions, a volume message to the taskbar, Soundpad's named pipe.
+- **Spotting a request:** `parse()`, no model, against the real lists. Looser wording ("get me some music on my pc")
+  goes to the talking model (`Brain.pc_request`, ~0.25 s), which can only pick a known action; code checks its answer,
+  and "none" means he answers normally.
+- **Videos:** SearXNG's YouTube engine; the first result is opened after pausing what's playing. "Not that one" within
+  3 min: the next result.
+- **Sounds:** played on the speakers and the mic (Soundpad does both), with no words. Until it ends (20 s at most) he
+  ignores everything he hears except "stop" (which also stops the sound) and "garbis ..." surely from me.
+- **Who:** my learned voice, positively matched; "maybe you" isn't enough here. Never the call, chat or guests.
+
 ## 9. Text for speech
 
 `speech.py` runs on every chunk from the sentence splitter, before edge-tts:
@@ -513,3 +534,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-20 | Constant watch on qwen3.5:2b (budget 5.6 GB) | 4b vision + talking model + F5 voice didn't fit the 3060: no scene looks (so no comments or callouts) since 12-14 |
 | 2026-12-28 | `ready.py` keeps trying to load the model; "I'm online" is a fixed line said after it | The app connected while the brain PC booted, the only load tried failed, and the first reply took 17 s |
 | 2026-12-28 | Our own small OBS client on `websockets`, not `simpleobsws` | Four message types are enough, and `websockets` was already installed |
+| 2026-12-28 | PC control is a fixed list of actions, enforced in the app, off by default | A misheard sentence or a wrong model answer can then only open a listed app or an https page, or play a sound |

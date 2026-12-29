@@ -147,7 +147,10 @@ class SessionManager:
             return
         if not isinstance(msg, dict):
             return
-        if msg.get("type") == "take_over":
+        if str(msg.get("type")).startswith("pc_"):       # PC control: also while I'm talking to him on my phone
+            if hasattr(self.handler, "on_pc"):
+                self.handler.on_pc(conn, msg)
+        elif msg.get("type") == "take_over":
             self._activate(conn)
         elif conn is self.active:
             self.handler.on_message(msg)
@@ -165,6 +168,8 @@ class SessionManager:
         if conn in self.connections:
             self.connections.remove(conn)
         conn.close()
+        if hasattr(self.handler, "on_pc_gone"):
+            self.handler.on_pc_gone(conn)
         log.info("disconnected: %r", conn)
         if self.active is conn:
             self.active = None
