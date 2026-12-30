@@ -274,6 +274,8 @@ class Ask:
 
 
 _WAKE = re.compile(rf"^(?:(?:hey|yo|okay|ok) )?{config.WAKE_WORD} |(?: |^){config.WAKE_WORD}$")
+# 2026-12-29: "no, hey garbis, end the stream" wasn't seen as a command, and the chat model said "Stream ended."
+_LEAD = re.compile(rf"^(?:(?:no|oh|um|uh|so|and|wait|well|alright|yeah|sorry|please) )+(?=(?:(?:hey|yo|okay|ok) )?{config.WAKE_WORD} )")
 _POLITE = r"(?:(?:can you|could you|would you|will you|please|go ahead and|now|okay|ok|just|quickly|lets|let us) )*"
 _TAIL = re.compile(r"(?: (?:please|for me|now|right now|real quick|quickly|again|on obs|in obs|on stream))+$")
 _WHAT = r"(?:me|us|it|this|things|obs|(?:the |my )?stream|(?:the |my )?scenes?)"
@@ -289,16 +291,29 @@ _CURRENT = re.compile(r"^(?:what|which)(?:s| is)? (?:my |the )?(?:current |obs )
 _LIST = re.compile(r"^(?:(?:what|which) (?:obs )?scenes (?:do i have|are there|have i got|can you (?:use|switch to))|"
                    r"(?:list|read|tell me|what are|name)(?: me)? (?:all )?(?:of )?(?:my |the )?(?:obs )?scenes)$")
 _STREAM = r"(?:the |my |our |this )?(?:live ?)?stream"
-_STREAM_TAIL = re.compile(r"(?: (?:on twitch|for (?:today|tonight|the (?:day|night))|please|for me|now|right now|again|on obs|in obs))+$")
+_STREAM_TAIL = re.compile(r"(?: (?:on twitch|for (?:today|tonight|the (?:day|night))|in (?:a|\w+)(?: \w+)? seconds?|please|for me|now|right now|again|on obs|in obs))+$")
 _GO_LIVE = re.compile(rf"^{_POLITE}(?:(?:start|begin|launch|fire up|turn on)(?: up)? (?:{_STREAM}|(?:live ?)?streaming)|"
                       rf"(?:start|turn) {_STREAM} (?:up|on)|(?:go|(?:take|put|get|bring) (?:us|me)) live)$")
 _END_STREAM = re.compile(rf"^{_POLITE}(?:(?:stop|end|finish|kill|cut|shut down|shut off|turn off|close) "
                          rf"(?:{_STREAM}|(?:live ?)?streaming)|(?:shut|turn|cut) {_STREAM} (?:down|off)|"
-                         r"(?:go|take (?:us|me)) offline)$")
+                         r"(?:go|take (?:us|me)) offline)$|^and (?:the |my )?stream$")      # whisper's "end stream"
 # the whole phrase has to be a yes: he hears bits of talk too, and this can't be undone. "Okay" alone isn't one.
 _YES = r"(?:yes|yeah|yep|yup|yea|sure|absolutely|definitely|do it|go ahead|go for it|go live|start it|end it|im sure)"
 _IS_YES = re.compile(rf"^(?:(?:okay|ok|um|uh|oh) )*{_YES}(?: (?:{_YES}|please|now|sir|man|bro|dude|lets go))*$")
 _IS_NO = re.compile(r"^(?:(?:okay|ok|um|uh|oh) )*(?:no|nope|nah|not|dont|do not|never ?mind|cancel|wait|hold on|stop|forget it)\b")
+
+
+_ABOUT_STREAM = re.compile(r"\b(?:start|begin|end|stop|finish|kill|cut|shut|turn|close|and)\b.*\bstream(?:ing)?\b|"
+                           r"\bstream (?:over|off|down|end|stop)\b|\bgo (?:live|offline)\b")
+_ASKS_ABOUT = re.compile(r"^(?:when|why|how|did|do|does|is|are|was|should|who|where|if)\b")
+_CLAIMS_STREAM = re.compile(r"(?i)\bstream(?:['’]s| is| has)?(?: now| been)? (?:over|end(?:s|ed|ing)?|stopp(?:ed|ing)|off(?:line)?|live|start(?:s|ed|ing)?)\b|"
+                            r"\b(?:end|stopp|start)(?:ed|ing) (?:the |your )?stream\b|\b(?:we|you)(?:['’]re| are) (?:now )?(?:live|offline)\b")
+
+
+def claims_stream(said: str, reply: str) -> bool:
+    """The chat model says it started or ended the stream after something like a request to. It can't: only _set_live does."""
+    asked = _WAKE.sub("", _LEAD.sub("", _clean(said))).strip()
+    return bool(_ABOUT_STREAM.search(asked) and not _ASKS_ABOUT.match(asked) and _CLAIMS_STREAM.search(reply))
 
 
 def sure_owner(voices, who) -> bool:
@@ -311,7 +326,7 @@ _USUAL = {tuple(words(w)) for w in ("brb", "just chatting", "starting soon", "en
 
 
 def parse(text: str, scenes: list[str]) -> Optional[Ask]:
-    phrase = _WAKE.sub("", _clean(text)).strip()
+    phrase = _WAKE.sub("", _LEAD.sub("", _clean(text))).strip()
     stream = _STREAM_TAIL.sub("", phrase)
     if _GO_LIVE.match(stream):
         return Ask("go_live")

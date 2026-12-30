@@ -1,4 +1,7 @@
 """2026-12-25: hearing on the RTX 3060 PC (voice/stt_server.py), with whisper here as the backup."""
+import asyncio
+import time
+
 import httpx
 import numpy as np
 
@@ -47,3 +50,27 @@ async def test_without_a_url_only_here():
     t = ears(lambda req: httpx.Response(500))
     t.url = ""
     assert "from here" in await t.transcribe(AUDIO)
+
+
+async def test_a_stall_on_the_3060_costs_a_second_at_most(monkeypatch):
+    monkeypatch.setattr(config, "STT_HEDGE_S", 0.02)
+
+    async def handler(req):
+        await asyncio.sleep(1)
+        return httpx.Response(200, json={"text": "too late"})
+    t = ears(handler)
+    began = time.monotonic()
+    assert "from here" in await t.transcribe(AUDIO)
+    assert time.monotonic() - began < 0.5 and t.busy == 0
+    assert t._skip_until > time.monotonic()                       # whisper here for a while
+
+
+async def test_a_slow_3060_can_still_be_first(monkeypatch):
+    monkeypatch.setattr(config, "STT_HEDGE_S", 0.01)
+
+    async def handler(req):
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json={"text": "just made it"})
+    t = ears(handler)
+    t._run = lambda audio: time.sleep(0.3) or "from here"
+    assert await t.transcribe(AUDIO) == "just made it" and t._skip_until == 0

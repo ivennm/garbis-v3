@@ -215,3 +215,13 @@ async def test_i_see_opener_dropped_but_said_alone():
             yield x
     assert [s async for s in capped(gen("I see.", "I was mistaken."), 2)] == ["I was mistaken."]
     assert [s async for s in capped(gen("I see."), 2)] == ["I see."]
+
+
+async def test_a_comment_without_its_opening_sentence_drops_the_leftover():
+    # 2026-12-29: "You're not looting -- you're hunting. And you're already on it." -> only "And you're already on it."
+    g, *_ = make_garbis(brain=FakeBrain(["You're not just looting—you're hunting.", "And you're already on it."]))
+    await g.watch_comment("looting")
+    assert g.voice.spoken == []
+    g.brain.replies = ["Nice shot.", "And you kept the high ground."]
+    await g.watch_comment("a kill")
+    assert g.voice.spoken == ["Nice shot.", "And you kept the high ground."]

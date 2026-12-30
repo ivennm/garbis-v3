@@ -253,6 +253,11 @@ def is_figurative(text: str) -> bool:
     return bool(_NOT_X_BUT_Y.search(text) or _NOT_X_DASH.match(text))
 
 
+def leans_on_previous(text: str) -> bool:
+    """ "And you're already on it.": makes no sense when the sentence before it was dropped."""
+    return continues_dropped(text) or bool(re.match(r"(?i)\W*(?:and|but|so|because|or|like)\b", text))
+
+
 def continues_dropped(text: str) -> bool:
     """The second half of a sentence the splitter cut, after the first half was dropped: starts in lowercase."""
     s = text.lstrip(" \"'“‘—–-")

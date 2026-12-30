@@ -39,11 +39,12 @@ from . import tasks as tasks_mod
 from .tasks import Tasks
 from .moderation import answer_of
 from .longterm import spoken_fact
+from .obs import claims_stream
 from .overheard import Overheard, wants_heard, wants_heard_search
 from . import overheard as overheard_mod
 from .vad import SpeechEvent, SpeechSegmenter
 from .speech import (continues_dropped, drop_sir, has_sir, in_character, is_echo, is_figurative, is_filler_closer,
-                     is_filler_question, overlaps)
+                     is_filler_question, leans_on_previous, overlaps)
 from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
@@ -1821,10 +1822,21 @@ class Garbis:
             await sentences.put(_DONE)
 
         async def synthesize():
+            told = False                                      # said that he didn't touch the stream
             kept = 0                                          # sentences of this reply already queued to speak
+            lost = False                                      # a comment's opening sentence was dropped
             cut = False                                       # the last sentence was a dropped "not X—you're Y"
             while (s := await sentences.get()) is not _DONE:
+                if told:
+                    continue                                  # the rest of a made-up "Stream ended. That was it."
                 s = in_character(s, self.brain.mode)          # locked in: no beeps, "sir"
+                if s and turn.event and lost and not kept and leans_on_previous(s):
+                    log.info("Garbis: (dropped leftover %r)", s)
+                    continue                                  # "And you're already on it." with nothing before it
+                lost = lost or not kept                       # stays True only if this one is dropped below
+                if s and turn.fixed is None and turn.text and not turn.event and claims_stream(turn.text, s):
+                    log.warning("Garbis: (dropped %r: he didn't do anything to the stream)", s)
+                    told, s = True, self._mode_line(config.OBS_NOT_DONE_LINES)
                 if s and turn.fixed is None and (is_figurative(s) or (cut and continues_dropped(s))):
                     log.info("Garbis: (dropped figurative %r)", s)
                     cut = True

@@ -103,14 +103,30 @@ class Transcriber:
     async def transcribe(self, audio: np.ndarray) -> str:
         self.busy += 1
         try:
-            raw = await self._remote(audio)
-            if raw is not None:
-                return clean_transcript(raw)
-            loop = asyncio.get_running_loop()
-            raw = await loop.run_in_executor(self.executor, self._run, audio)
-            return clean_transcript(raw)
+            return clean_transcript(await self._first_answer(audio))
         finally:
             self.busy -= 1
+
+    async def _first_answer(self, audio: np.ndarray) -> str:
+        """The 3060's, or from whisper here when it fails or stalls (STT_HEDGE_S): then whichever is done first."""
+        loop = asyncio.get_running_loop()
+        remote = asyncio.ensure_future(self._remote(audio))
+        try:
+            await asyncio.wait({remote}, timeout=config.STT_HEDGE_S)
+            if remote.done() and remote.result() is not None:
+                return remote.result()
+            here = loop.run_in_executor(self.executor, self._run, audio)
+            if not remote.done():
+                await asyncio.wait({remote, here}, return_when=asyncio.FIRST_COMPLETED)
+                if remote.done() and remote.result() is not None:
+                    here.add_done_callback(lambda f: f.cancelled() or f.exception())     # not needed any more
+                    return remote.result()
+                if not remote.done():
+                    self._skip_until = time.monotonic() + config.STT_URL_RETRY_S
+                    log.info("hearing on %s is stalling; whisper here for %d s", self.url, config.STT_URL_RETRY_S)
+            return await here
+        finally:
+            remote.cancel()
 
     async def _remote(self, audio: np.ndarray) -> str | None:
         """The 3060 PC's answer, or None: not set up, or it failed (then whisper here, for STT_URL_RETRY_S)."""

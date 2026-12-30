@@ -8,7 +8,7 @@ import pytest
 import websockets
 
 from garbis_server import config
-from garbis_server.obs import MicGuard, Obs, ObsError, Scenes, auth_string, find, parse
+from garbis_server.obs import claims_stream, MicGuard, Obs, ObsError, Scenes, auth_string, find, parse
 from garbis_server.voices import Who
 
 from fakes import FakeVoices, make_garbis
@@ -321,6 +321,9 @@ async def test_only_my_talk_that_is_not_for_him_counts(rig):
     ("garbis, turn the stream off", "end_stream"), ("garbis, shut down the livestream", "end_stream"),
     ("garbis, don't end the stream", None), ("garbis, should I end the stream?", None),
     ("garbis, when does the stream start?", None), ("garbis, start the stream title over", None),
+    ("no, hey garbis, end the stream.", "end_stream"), ("hey garbis, end stream in 10 seconds.", "end_stream"),
+    ("hey garbis and stream.", "end_stream"), ("garbis, end the stream in ten seconds", "end_stream"),   # the 12-29 logs
+    ("no garbis, don't end the stream", None), ("garbis, chat and stream", None),
     ("garbis, live a little", None), ("garbis, how do I go live?", None), ("garbis, stop", None),
 ])
 def test_parse_stream(text, kind):
@@ -393,7 +396,7 @@ async def test_stop_the_stream_while_he_talks(rig):
     g._start_turn("tell me a story", "mic")
     await hear(g, "garbis, stop the stream")
     await until(lambda: g.obs.awaiting())
-    assert voice.spoken[-1] == config.OBS_END_LINES["low"]
+    await until(lambda: voice.spoken[-1] == config.OBS_END_LINES["low"])     # said just after he starts waiting
 
 
 async def test_muted_mic_is_said_before_going_live_and_failures_are_said(rig):
@@ -445,3 +448,22 @@ async def test_a_refused_scene_still_ends_the_stream(rig):
     await say(g, "yes")
     await until(lambda: voice.spoken[-1] == config.OBS_ENDED_LINES["low"])
     assert not fake.live
+
+
+@pytest.mark.parametrize("said, reply, claims", [
+    ("no hey garbis make the stream end", "Stream ended.", True), ("hey garbis, stop my whole stream thing", "Stream's over.", True),
+    ("garbis, kill that stream for me ok", "I've ended the stream.", True),
+    ("garbis, when did the last stream end?", "Your last stream ended at nine.", False),
+    ("garbis, should i end the stream?", "End it when you're tired.", False),
+    ("garbis, how was the stream?", "The stream is live and going well.", False),
+    ("garbis, end the round", "Round over.", False),
+])
+def test_he_cant_claim_he_did_something_to_the_stream(said, reply, claims):
+    assert claims_stream(said, reply) is claims
+
+
+async def test_a_made_up_stream_ended_is_never_said(rig):
+    fake, obs, g, app, brain, voice = rig
+    brain.replies = ["Stream ended.", "That was it."]
+    await say(g, "hey garbis, make the stream stop my whole stream thing")
+    assert voice.spoken == [config.OBS_NOT_DONE_LINES["low"]] and "StopStream" not in fake.asked

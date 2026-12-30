@@ -83,6 +83,7 @@ STT_MODEL = "base.en"
 # whisper here. The one here stays loaded as the backup for when that PC is off or slow.
 STT_URL = os.getenv("GARBIS_STT_URL", "")
 STT_URL_TIMEOUT_S = 3.0
+STT_HEDGE_S = 1.0                  # 2026-12-29: the 3060 sometimes stalls ~3 s; after this, whisper here starts too
 STT_URL_RETRY_S = 30               # after a failure: whisper here for this long, then try the 3060 again
 STT_DEVICE = "cuda"            # falls back to the CPU if the GPU load fails
 STT_COMPUTE_TYPE = "int8"
@@ -143,6 +144,8 @@ OBS_GO_LIVE_MUTED_LINES = {"low": "Your mic's muted in OBS, beep. Go live on {sc
 OBS_END_LINES = {"low": "End the stream? Are you sure?", "high": "End the stream? Are you sure?"}
 OBS_LIVE_LINES = {"low": "We're live, beep boop!", "high": "We're live."}
 OBS_ENDED_LINES = {"low": "Stream's over. Good one!", "high": "The stream's ended."}
+OBS_NOT_DONE_LINES = {"low": "I didn't touch the stream, beep. Say: garbis, end the stream. Or: start the stream.",
+                      "high": "I haven't touched the stream. Say: garbis, end the stream. Or: start the stream."}
 OBS_ALREADY_LIVE_LINES = {"low": "We're already live, silly.", "high": "We're already live."}
 OBS_NOT_LIVE_LINES = {"low": "We're not live, silly.", "high": "We're not live."}
 OBS_STREAM_NO_LINES = {"low": "Okay, I won't.", "high": "Okay, I won't."}
