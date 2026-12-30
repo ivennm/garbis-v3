@@ -1,0 +1,29 @@
+# A second Ollama for the second graphics card (ARCHITECTURE.md §8p, 2026-12-29).
+#
+#   1. nvidia-smi -L                          -> copy the second card's GPU-... id into CUDA_VISIBLE_DEVICES below
+#   2. sudo cp ollama-side.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   3. sudo systemctl enable --now ollama-side
+#   4. server/.env: GARBIS_SIDE_OLLAMA_HOST=http://127.0.0.1:11435, then sudo systemctl restart garbis
+#
+# The main Ollama must be pinned to the other card the same way (sudo systemctl edit ollama), with OLLAMA_VULKAN=0:
+# through Vulkan it can see both cards whatever CUDA_VISIBLE_DEVICES says.
+
+[Unit]
+Description=Ollama for Garbis's second graphics card
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ollama serve
+User=ollama
+Group=ollama
+Restart=always
+RestartSec=3
+Environment="CUDA_VISIBLE_DEVICES=GPU-PUT-THE-SECOND-CARDS-ID-HERE"
+Environment="OLLAMA_VULKAN=0"
+# Only this machine can reach it. Uses the same model files as the main Ollama.
+Environment="OLLAMA_HOST=127.0.0.1:11435"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
+
+[Install]
+WantedBy=default.target

@@ -9,11 +9,13 @@ has to read the new message each turn (0.3 s to first word instead of 2.4 s).
 """
 import asyncio
 import base64
+import io
 import json
 import logging
 import re
 from typing import AsyncIterator, Optional
 
+import httpx
 import ollama
 
 from . import config
@@ -37,17 +39,121 @@ def tag(text: str, source: str) -> str:
 
 
 class Brain:
-    def __init__(self, memory: Memory, mode: str = config.DEFAULT_MODE, client=None, longterm=None):
+    def __init__(self, memory: Memory, mode: str = config.DEFAULT_MODE, client=None, longterm=None, side=None):
         self.memory = memory
         self.longterm = longterm          # longterm.LongTerm (permanent facts, in the system prompt), or None
         self.mode = mode if mode in config.MODES else config.DEFAULT_MODE
         self.client = client or ollama.AsyncClient(host=config.OLLAMA_HOST)
+        self.side = side or self._side_client(config.SIDE_TIMEOUT_S)      # Ollama on the second card, or None (config.SIDE_OLLAMA_HOST)
+        self.side_loader = side or self._side_client(config.SIDE_LOAD_S)  # the same, patient enough for a load
+        self.side_ready = False           # its models are loaded (run_side); until then the main card does its jobs
+        self._side_warned = False
         self.vision_used = False          # the vision model was loaded for a look; restore() undoes it
         self.vram_gb = dict(config.MODEL_VRAM_GB)    # model -> GB on the GPU, updated from `ollama ps`
         # One image at a time on the vision model (2026-12-10): a constant-watch look still running when a screen
         # question started crashed Ollama's vision runner on the 3060 ("model runner has unexpectedly stopped").
         self.vision_lock = asyncio.Lock()
         self.images_seen = 0              # images since the vision model was last (re)loaded (refresh_vision)
+
+    @staticmethod
+    def _side_client(timeout: float):
+        host = config.SIDE_OLLAMA_HOST
+        if not host:
+            return None
+        if unknown := config.SIDE_JOBS - config.SIDE_JOBS_KNOWN:
+            log.warning("second card: unknown jobs in GARBIS_SIDE_JOBS: %s", ", ".join(sorted(unknown)))
+        if host.rstrip("/") == config.OLLAMA_HOST.rstrip("/"):       # would unload the talking model for every look
+            log.warning("second card: GARBIS_SIDE_OLLAMA_HOST is the main Ollama; ignored")
+            return None
+        return ollama.AsyncClient(host=host, timeout=httpx.Timeout(timeout, connect=config.SIDE_CONNECT_S))
+
+    def side_does(self, job: str) -> bool:
+        """The second card has this job and is working."""
+        return self.side is not None and job in config.SIDE_JOBS and self.side_ready
+
+    def _side_failed(self, job: str, e: Exception):
+        self.side_ready = False
+        log.warning("second card: %s failed (%s: %s); without it until its models load again", job, type(e).__name__, e)
+
+    @property
+    def side_chat_model(self) -> str:
+        return config.SIDE_CHAT_MODEL or config.VISION_MODEL
+
+    async def _side_chat(self, job: str, prompt: str, num_predict: int, temperature: float) -> Optional[str]:
+        """A chat job on the second card; None = not its job, or it failed (the main card does it then)."""
+        if not self.side_does(job):
+            return None
+        try:
+            await self.only_loaded(self.side_chat_model, side=True)
+            reply = await self.side.chat(
+                model=self.side_chat_model, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
+                messages=[{"role": "system", "content": config.SIDE_CHAT_SYSTEM}, {"role": "user", "content": prompt}],
+                # the same num_ctx as the looks: another one makes Ollama reload the model they share
+                options=dict(config.VISION_OPTIONS, num_predict=num_predict, temperature=temperature))
+            return reply["message"]["content"]
+        except Exception as e:
+            self._side_failed(job, e)
+            return None
+
+    async def side_on_card(self, model: str) -> float:
+        """How much of a loaded model is in the second card's memory, 0..1 (1 if Ollama doesn't say)."""
+        for m in (await self.side.ps()).get("models", []) or []:
+            if (m.get("name") or m.get("model")) == _full_name(model) and m.get("size"):
+                return (m.get("size_vram") or 0) / m["size"]
+        return 1.0
+
+    def _side_models(self) -> list[str]:
+        models = [config.VISION_MODEL] if "vision" in config.SIDE_JOBS else []
+        if config.SIDE_JOBS & {"viewers", "moderation"}:
+            models.append(self.side_chat_model)
+        return list(dict.fromkeys(models))
+
+    async def _side_practice(self, model: str):
+        """One throwaway request. 2026-12-29: on the GTX 1650 the first image after a load took 54 s to read."""
+        message = {"role": "user", "content": "Say ok."}
+        if model == config.VISION_MODEL and "vision" in config.SIDE_JOBS:
+            message["images"] = [base64.b64encode(_blank_jpeg()).decode()]
+        await self.side_loader.chat(model=model, messages=[message], stream=False, think=False,
+                                    keep_alive=config.OLLAMA_KEEP_ALIVE,
+                                    options=dict(config.VISION_OPTIONS, num_predict=2))
+
+    async def warm_side(self) -> bool:
+        """Loads the second card's models; it gets its jobs only after that, so nothing waits on a load."""
+        try:
+            for model in self._side_models():
+                await self.only_loaded(model, side=True)
+                await self.side_loader.generate(model=model, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
+                                                options={"num_ctx": config.VISION_OPTIONS["num_ctx"],
+                                                         "num_gpu": config.OLLAMA_NUM_GPU})
+                await self._side_practice(model)
+                on_card = await self.side_on_card(model)
+                if on_card < 0.99:               # 2026-12-29: a look took 28 s when Ollama had quietly used the CPU
+                    log.warning("second card: only %.0f%% of %s is on the card, the rest runs on the CPU and is very "
+                                "slow; check that Ollama's log", on_card * 100, model)
+                log.info("second card: %s loaded (%s)", model, ", ".join(sorted(config.SIDE_JOBS)))
+            self.side_ready = True
+        except Exception as e:
+            if self.side_ready or not self._side_warned:         # not every 30 s while it's off
+                log.warning("second card: couldn't load (%s: %s); trying every %d s", type(e).__name__, e,
+                            config.SIDE_RETRY_S)
+            self.side_ready = False
+        self._side_warned = not self.side_ready
+        return self.side_ready
+
+    async def run_side(self):
+        """Keeps the second card's models loaded: at startup, after a failure, and when keep_alive ran out."""
+        while True:
+            if self.side_ready and not self.vision_lock.locked():      # (refresh_vision unloads it for a moment)
+                try:
+                    ps = await self.side.ps()
+                    there = {m.get("name") or m.get("model") for m in ps.get("models", []) or []}
+                    if any(_full_name(m) not in there for m in self._side_models()):
+                        self.side_ready = False
+                except Exception as e:
+                    self._side_failed("a check", e)
+            if not self.side_ready:
+                await self.warm_side()
+            await asyncio.sleep(config.SIDE_RETRY_S)
 
     @property
     def spec(self) -> dict:
@@ -85,16 +191,18 @@ class Brain:
         content = context.replace("{question}", question) if "{question}" in context else context + question
         return self._history() + [{"role": "user", "content": aside + content + reminder}]
 
-    async def only_loaded(self, keep: str):
+    async def only_loaded(self, keep: str, side: bool = False):
         """Makes room for `keep` before it loads. 2026-12-09: on the 8 GB RTX 3060 PC a 5 GB talking model + the
         vision model don't fit, and Windows then quietly spills into system RAM (41 -> 1 token/s) instead of Ollama
         unloading one. OLLAMA_MAX_LOADED_MODELS=1 there kept getting lost, so Garbis does it himself.
         2026-12-10: models that fit together under config.VRAM_BUDGET_GB stay loaded (locked in + vision: looks
         skip the ~11 s load and his next reply skips the reload). Unknown sizes never count as fitting.
-        Best effort: a failure here must never cost a reply."""
+        Best effort: a failure here must never cost a reply. `side`: on the second card, with its own budget."""
+        client = self.side if side else self.client
+        budget = config.SIDE_VRAM_BUDGET_GB if side else config.VRAM_BUDGET_GB
         want = _full_name(keep)
         try:
-            ps = await self.client.ps()
+            ps = await client.ps()
             others = []
             for m in ps.get("models", []) or []:
                 name = m.get("name") or m.get("model") or ""
@@ -106,17 +214,19 @@ class Brain:
             total = self.vram_gb.get(want)
             for name in others:                       # most recently used first stay, if they fit
                 size = self.vram_gb.get(name)
-                if total is not None and size is not None and total + size <= config.VRAM_BUDGET_GB:
+                if total is not None and size is not None and total + size <= budget:
                     total += size
                     continue
-                await self.client.generate(model=name, prompt="", keep_alive=0)
+                await client.generate(model=name, prompt="", keep_alive=0)
                 log.info("brain: unloaded %s", name)
         except Exception as e:
             log.warning("brain: couldn't unload other models (%s)", e)
 
     def vision_fits(self) -> bool:
         """The talking model and the vision model stay loaded together (config.VRAM_BUDGET_GB): constant watch only
-        looks then, so a scene look never unloads the model I'm talking to."""
+        looks then, so a scene look never unloads the model I'm talking to. Always, on the second card."""
+        if self.side_does("vision"):
+            return True
         talk, vision = self.vram_gb.get(_full_name(self.model)), self.vram_gb.get(_full_name(config.VISION_MODEL))
         return talk is not None and vision is not None and talk + vision <= config.VRAM_BUDGET_GB
 
@@ -126,15 +236,25 @@ class Brain:
         "" when a screen question has the vision model (skipped, never waits)."""
         if self.vision_lock.locked():
             return ""
+        side = self.side_does("vision")
+        if self.side is not None and not side and not self.vision_fits():
+            return ""                                        # second card down: never push out the talking model
         async with self.vision_lock:
             self.images_seen += 1
-            await self.only_loaded(config.VISION_MODEL)      # keeps the talking model (vision_fits)
-            reply = await self.client.chat(
+            await self.only_loaded(config.VISION_MODEL, side=side)      # keeps the talking model (vision_fits)
+            look = (self.side if side else self.client).chat(
                 model=config.VISION_MODEL, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
                 messages=[{"role": "user", "content": prompt,
                            "images": [base64.b64encode(image).decode()]}],
                 options=dict(config.VISION_OPTIONS, num_predict=limit, temperature=0.2),
             )
+            try:
+                reply = await look
+            except Exception as e:
+                if not side:
+                    raise
+                self._side_failed("a look", e)
+                return ""
         return reply["message"]["content"]
 
     def vision_due(self) -> bool:
@@ -145,10 +265,18 @@ class Brain:
         about every 15 minutes (~60-90 looks), "model runner has unexpectedly stopped". A planned reload between
         looks (~5 s, nothing waits on it but a screen question) instead of a crash. Holds the vision lock, so no
         look or screen question runs meanwhile. Best effort."""
+        side = self.side_does("vision")
+        client = self.side if side else self.client
         async with self.vision_lock:
             try:
-                await self.client.generate(model=config.VISION_MODEL, prompt="", keep_alive=0)
-                await self.client.generate(model=config.VISION_MODEL, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
+                if side:
+                    self.side_ready = False              # nothing goes there until it's loaded and warmed up again
+                    await client.generate(model=config.VISION_MODEL, prompt="", keep_alive=0)
+                    await self.warm_side()
+                    self.images_seen = 0
+                    return
+                await client.generate(model=config.VISION_MODEL, prompt="", keep_alive=0)
+                await client.generate(model=config.VISION_MODEL, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
                                            options={"num_ctx": config.VISION_OPTIONS["num_ctx"],
                                                     "num_gpu": config.OLLAMA_NUM_GPU})
                 log.info("brain: vision model reloaded after %d images", self.images_seen)
@@ -237,7 +365,10 @@ class Brain:
 
     async def reply_to_viewer(self, prompt: str) -> str:
         """A chat reply to "@garbis ..." (viewers.py; raw, the caller cleans and filters it). Same prefix as a
-        real turn, so the cache holds; not remembered."""
+        real turn, so the cache holds; not remembered. On the second card: its small model, without my memory."""
+        text = await self._side_chat("viewers", prompt, 80, 0.5)
+        if text is not None:
+            return text
         messages = self._history() + [{"role": "user", "content": prompt}]
         reply = await self.client.chat(
             model=self.model, messages=messages, stream=False, think=False,
@@ -268,6 +399,9 @@ class Brain:
     async def moderate(self, prompt: str, num_predict: int = 40) -> str:
         """moderation.py's look at recent chat ("3 spam, 7 harassment" / "NONE"). Same prefix as a real turn
         (system prompt + memory), so the prompt cache holds and the next answer is still quick."""
+        text = await self._side_chat("moderation", prompt, num_predict, 0.0)
+        if text is not None:
+            return text
         messages = self._history() + [{"role": "user", "content": prompt}]
         reply = await self.client.chat(
             model=self.model, messages=messages, stream=False, think=False,
@@ -375,6 +509,17 @@ class Brain:
         if image is not None:
             async with self.vision_lock:                  # waits for a scene look in flight (~1.2 s at most)
                 self.images_seen += 1
+                if self.side_does("vision"):
+                    said = False
+                    try:
+                        async for sentence in self._stream(text, source, image, context, long, side=True):
+                            said = True
+                            yield sentence
+                        return
+                    except Exception as e:
+                        self._side_failed("a screen question", e)
+                        if said:                          # half an answer is out: don't start over
+                            return
                 async for sentence in self._stream(text, source, image, context, long):
                     yield sentence
             return
@@ -382,12 +527,12 @@ class Brain:
             yield sentence
 
     async def _stream(self, text: str, source: str, image: bytes | list[bytes] | None, context: str, long: bool,
-                      aside: str = ""):
+                      aside: str = "", side: bool = False):
         if image is None:
             model, messages = self.model, self.messages(text, source, context, long, aside)
             options = self._options()
         else:
-            self.vision_used = True
+            self.vision_used = self.vision_used or not side     # the second card: nothing to restore
             frames = image if isinstance(image, list) else [image]
             # its own short prompt, no memory (see config.VISION_SYSTEM); the reply still goes into memory
             system = config.VISION_SYSTEMS.get(self.mode, config.VISION_SYSTEM)
@@ -397,8 +542,8 @@ class Brain:
                         {"role": "user", "content": tag(text, source),
                          "images": [base64.b64encode(f).decode() for f in frames]}]
             model, options = config.VISION_MODEL, dict(config.VISION_OPTIONS)
-            await self.only_loaded(model)    # the talking model makes room; restore() brings it back
-        stream = await self.client.chat(
+            await self.only_loaded(model, side=side)    # the talking model makes room; restore() brings it back
+        stream = await (self.side if side else self.client).chat(
             model=model,
             messages=messages,
             stream=True,
@@ -442,6 +587,13 @@ def looping(sentence: str) -> bool:
     if len(words) < 4:
         return False
     return max(words.count(w) for w in set(words)) / len(words) > 0.6
+
+
+def _blank_jpeg() -> bytes:
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (config.SCENE_WIDTH, config.SCENE_WIDTH * 9 // 16), (90, 90, 90)).save(out, "JPEG")
+    return out.getvalue()
 
 
 def _full_name(model: str) -> str:

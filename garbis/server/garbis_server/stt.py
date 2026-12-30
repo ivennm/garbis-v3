@@ -6,6 +6,7 @@ Transcription settings, junk filter and wake-word fixes are v2's (garbis-v2/stt.
 import asyncio
 import difflib
 import logging
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,8 @@ class Transcriber:
 
     def load(self):
         """Blocking. Call from a thread at startup, before any Ollama model is loaded."""
+        if config.STT_GPU:                            # before CUDA starts; nothing else in this process uses it
+            os.environ["CUDA_VISIBLE_DEVICES"] = config.STT_GPU
         from faster_whisper import WhisperModel
 
         attempts = [(config.STT_DEVICE, config.STT_COMPUTE_TYPE)]

@@ -490,6 +490,24 @@ until "Let Garbis control this PC" is turned on in its tray menu or settings. `/
 - **Comments** go through `Watcher.comment`: a lull, "garbis, quiet", not remembered. At most one per 3 min; sleepy once per 20 min.
 - **Questions** ("how do I look?", "what am I doing on camera?"): one look by the vision model + the mood, answered by the talking model. In regular mode only the mood (the vision model doesn't fit next to it).
 
+## 8p. Second graphics card (added 2026-12-29)
+
+Off unless `GARBIS_SIDE_OLLAMA_HOST` is set. The main card keeps talking and the voice; a second Ollama pinned to the
+other card (`server/ollama-side.service`) takes the jobs in `GARBIS_SIDE_JOBS`:
+
+- `vision`: scene looks, screen questions, the League score. The talking model is never unloaded for them.
+- `viewers`: off by default. Replies in Twitch chat, with a short prompt and none of the memory (`SIDE_CHAT_SYSTEM`).
+- `moderation`: off by default. Turn it on only if `tools/second_card_check.py` shows it judges as well as the main model.
+
+Chat uses the vision model unless `GARBIS_SIDE_CHAT_MODEL` says otherwise, so one loaded copy does everything. If the
+card fails, the main card does questions and chat until its models are loaded again (`brain.run_side`, every 30 s), and
+background looks are skipped unless they fit there. Whisper: leave `GARBIS_STT_URL` empty and set `GARBIS_STT_GPU` to the card's id.
+
+| Card | `.env` |
+|---|---|
+| 1660 Super (6 GB) | not measured: try `vision` (goal 1.5 s a look), then `GARBIS_VISION_MODEL=qwen3.5:4b`, then `viewers` |
+| 1650 (4 GB) | whisper only (`GARBIS_STT_GPU`), no second Ollama. qwen3.5:2b there: 4.5 s a look, 8 of 8 harmless messages called bannable, vague chat replies |
+
 ## 9. Text for speech
 
 `speech.py` runs on every chunk from the sentence splitter, before edge-tts:
@@ -551,3 +569,4 @@ The text in `say` is the spoken version, so the transcript shows what Garbis act
 | 2026-12-28 | League's score comes from three small boxes twice a second, and kills get ready-made lines | From full screenshots (one per 5 s), the model and a new voice clip, a kill was called 3-8 s late, sometimes with the score before it |
 | 2026-12-28 | PC control is a fixed list of actions, enforced in the app, off by default | A misheard sentence or a wrong model answer can then only open a listed app or an https page, or play a sound |
 | 2026-12-28 | Sleepiness is measured (face landmarks over time), not asked of the vision model | On 75 labelled faces qwen3.5:2b called nearly everyone SLEEPY, smiling ones too; landmarks put shut eyes at 0.02-0.06 and awake ones at 0.23-0.45, without the GPU |
+| 2026-12-29 | The second card gets its own Ollama and separate jobs, not half of one big model | Split models take turns; separate jobs keep looks and chat out of the way of his replies |

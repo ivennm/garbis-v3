@@ -100,6 +100,8 @@ class Server:
         if await asyncio.to_thread(turn_end.load):
             self.garbis.turn_end = turn_end
         self.sessions.handler = self.garbis
+        if self.brain.side is not None:
+            self._spawn(self.brain.run_side())                     # the second card's models, kept loaded
         self.announcer = Announcer(self.garbis, has_app=lambda: self.sessions.active is not None)
         self.chat.on_event = self.announcer.push
         self._spawn(self.announcer.run())

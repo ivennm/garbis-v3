@@ -46,6 +46,25 @@ VRAM_BUDGET_GB = float(os.getenv("GARBIS_VRAM_BUDGET_GB", "0"))
 MODEL_VRAM_GB = {                  # measured with num_ctx 4096 (ollama ps); learned at runtime too  2026-12-20: qwen3.5:2b 2.7 -> 2.36 (3060)
     "qwen3:4b-instruct": 3.18, "qwen3.5:4b": 3.13, "qwen3.5:2b": 2.36, "llama3.1:8b": 4.92, "llama3.2:latest": 2.6,
 }
+# A second graphics card (2026-12-29, ARCHITECTURE.md §8p): its own Ollama, pinned to that card, takes jobs off the
+# card he talks with. Empty host = no second card, everything as before. When it fails, questions and chat replies go to
+# the main card until its models are loaded again, and background looks are skipped unless they fit there.
+SIDE_OLLAMA_HOST = os.getenv("GARBIS_SIDE_OLLAMA_HOST", "")
+# vision (scene looks, screen questions, the League score), viewers (replies in Twitch chat), moderation. Moderation
+# only once tools/second_card_check.py shows the smaller model judges as well: it can end in a ban.
+# Measured 2026-12-29, qwen3.5:2b on the GTX 1650: 4.5 s a look (0.7-1 s on the 3060), all 8 harmless test messages
+# called bannable, and vague chat replies. So that card is for whisper only; the 1660 Super isn't measured yet.
+SIDE_JOBS = frozenset(j.strip().lower() for j in os.getenv("GARBIS_SIDE_JOBS", "vision").split(",") if j.strip())
+SIDE_JOBS_KNOWN = frozenset({"vision", "viewers", "moderation"})
+SIDE_CHAT_MODEL = os.getenv("GARBIS_SIDE_CHAT_MODEL", "")    # empty = the vision model does the chat jobs too (one copy)
+SIDE_VRAM_BUDGET_GB = float(os.getenv("GARBIS_SIDE_VRAM_BUDGET_GB", "0"))   # like VRAM_BUDGET_GB, for that card
+SIDE_CONNECT_S = 2.0
+SIDE_TIMEOUT_S = 15.0          # one look or reply; it's only used once its models are loaded
+SIDE_LOAD_S = 180.0            # the first load on the GTX 1650 took 57 s
+SIDE_RETRY_S = 30.0            # still loaded? / try again after a failure
+# Short on purpose, with none of my memory: a small model reads it quickly, and viewers can't fish for private facts.
+SIDE_CHAT_SYSTEM = ("You are Garbis, a friendly robot who hangs out on a Twitch stream. You write short, simple, kind chat "
+                    "messages in plain words. If you don't know something, say so. Never make things up about the streamer.")
 # Exchanges kept; past this the oldest half is dropped at once (v3). 2026-12-11: 10 -> 20. At 10 he sometimes knew only
 # the last 5 (right after a cut), and lost what we'd said a few minutes earlier. Memory is the cached prefix, so a
 # longer one costs nothing per reply, only one re-read after a cut.
@@ -67,6 +86,7 @@ STT_URL_TIMEOUT_S = 3.0
 STT_URL_RETRY_S = 30               # after a failure: whisper here for this long, then try the 3060 again
 STT_DEVICE = "cuda"            # falls back to the CPU if the GPU load fails
 STT_COMPUTE_TYPE = "int8"
+STT_GPU = os.getenv("GARBIS_STT_GPU", "")   # which card whisper here uses: its GPU-... id from `nvidia-smi -L` (empty = the first)
 STT_CPU_THREADS = 4            # for the CPU fallback (8 threads was slower on the i7-4790)
 # Primes whisper with the name. Tested 2026-11-20 on weak/noisy copies of the bench phrases: "garbis" kept
 # 4/4 instead of 0/4, clean audio unchanged (4/4), and 0 false "garbis" in silence, noise, hum or 12 normal
