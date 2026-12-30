@@ -55,7 +55,9 @@ def parse_scene(raw: str) -> tuple[str, str]:
     state, sep, rest = line.partition("|")
     state = state.strip().strip("*[]:").upper()
     if sep and state in config.SCENE_STATES:
-        return state, rest.strip().strip('"').rstrip(".")
+        rest = rest.strip().strip('"').rstrip(".")
+        copied = any(w in rest.lower() for w in config.SCENE_COPIED)      # an example, not my screen
+        return state, "" if copied else rest
     for s in config.SCENE_STATES:                   # "FIGHT: building a ramp" / "FIGHT - ..."
         if line.upper().startswith(s):
             return s, line[len(s):].strip(" :-|").rstrip(".")
@@ -66,6 +68,7 @@ class Watcher:
     def __init__(self, garbis, has_app: Callable[[], bool]):
         self.garbis = garbis
         self.has_app = has_app
+        self.spoke = False               # his last comment had anything left to say
         self.state = ""                  # last scene state ("" = not watching)
         self.line = ""
         self.last_look = -1e9
@@ -73,6 +76,7 @@ class Watcher:
         self.fight_streak = 0
         self._warned = False
         self.menu_streak = 0
+        self.angle = 0                   # where he is in config.WATCH_ANGLES
         self.callouts = Callouts()        # phase 5: HUD reads -> danger callouts (on_hud)
         self.pending: list = []           # callouts.Event waiting for a moment to be said
         self._last_callout = ""
@@ -433,11 +437,18 @@ class Watcher:
             return
         if state in config.SCENE_QUIET or now < self.next_filler_at:
             return
-        await self.comment(config.WATCH_COMMENT_PROMPT, line)
+        if not line:
+            return                                                # he couldn't tell what's going on: nothing to say
+        angle = config.WATCH_ANGLES[self.angle % len(config.WATCH_ANGLES)]
+        if await self.comment(config.WATCH_COMMENT_PROMPT.replace("{angle}", angle), line, show_recent=False):
+            self.angle += 1
+            if not self.spoke:                                    # all of it was dropped: the next look, another angle
+                self.next_filler_at = time.monotonic()
 
     async def comment(self, prompt: str, line: str, event: bool = False, fresh: bool = False,
-                      repeat: int = 3) -> bool:
+                      repeat: int = 3, show_recent: bool = True) -> bool:
         """`fresh`: a match result, said even if it sounds like the last comment (it copied that one instead).
+        `show_recent`: his last comments go in the prompt.
         `repeat`: a sentence sharing this many words in a row with a recent comment is dropped. True: he tried."""
         g = self.garbis
         if time.monotonic() < g.watch_quiet_until:
@@ -455,10 +466,10 @@ class Watcher:
         prompt = prompt.replace("{scene}", scene)
         if fresh:
             g.recent_comments = []
-        recent = getattr(g, "recent_comments", [])
+        recent = getattr(g, "recent_comments", [])[-config.WATCH_RECENT_SHOWN:] if show_recent else []
         if recent:                                                # "looting like a pro" three times in one match
             prompt = prompt.rstrip("]") + config.WATCH_NO_REPEAT.format(said=" / ".join(recent)) + "]"
-        await g.watch_comment(prompt, scene, repeat)
+        self.spoke = await g.watch_comment(prompt, scene, repeat)
         return True
 
     async def on_hud(self, hud: Hud):

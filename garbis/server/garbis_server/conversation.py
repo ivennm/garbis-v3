@@ -44,7 +44,7 @@ from .overheard import Overheard, wants_heard, wants_heard_search
 from . import overheard as overheard_mod
 from .vad import SpeechEvent, SpeechSegmenter
 from .speech import (continues_dropped, drop_sir, has_sir, in_character, is_echo, is_figurative, is_filler_closer,
-                     is_filler_question, leans_on_previous, overlaps)
+                     is_filler_question, is_simile, leans_on_previous, overlaps, reads_out)
 from .wordfilter import is_clean, safe_name
 
 log = logging.getLogger("garbis.conversation")
@@ -321,6 +321,7 @@ class Turn:
         self.intro = ""               # said first, as written, before the model's reply (a viewer's question)
         self.limit = 0                # most sentences to speak (0: the usual rules); constant watch comments: 2
         self.avoid: list[str] = []    # constant watch: his recent comments; a sentence sharing 3 words is dropped
+        self.comment = False          # constant watch talking by himself: no similes (config.SIMILE_EVERY), no read-outs
         self.known_numbers = False    # live commentary: a sentence with a number not in `about` is dropped
         self.avoid_words = 3          # ... this many words in a row (config.LEAGUE_REPEAT_WORDS)
         self.about = ""               # constant watch: what he saw on screen when he said it
@@ -403,6 +404,7 @@ class Garbis:
         self._waited_s = config.MIC_END_SILENCE_MS / 1000       # the pause before my last phrase counted as done
         self.last_talk_at = -1e9                       # monotonic: the last phrase anyone said (mic or call)
         self.recent_comments: list[str] = []           # his last constant-watch comments (WATCH_RECENT_KEEP)
+        self.since_simile = 0             # comments since the last one with a simile
         self.mic_muted = False
         self.chat_off = False                          # the app's chat button: no chat recaps, no answers to viewers
         self.mode_status = "ready"
@@ -1622,18 +1624,22 @@ class Garbis:
         turn = self._start_turn(prompt, "mic", event=True)
         await asyncio.wait([turn.task])
 
-    async def watch_comment(self, prompt: str, scene: str = "", repeat: int = 3):
+    async def watch_comment(self, prompt: str, scene: str = "", repeat: int = 3) -> bool:
         """Constant watch (watch.py): one short line about the game. Like a thank-you: not remembered, no follow-up
-        window, logged as [callout]."""
+        window, logged as [callout]. False: nothing was said (every sentence dropped, or interrupted)."""
         turn = self._start_turn(prompt, "mic", event=True, label="callout")
         turn.limit = config.WATCH_COMMENT_MAX_SENTENCES
-        turn.avoid, turn.avoid_words = list(self.recent_comments), repeat
         turn.about = scene
         turn.known_numbers = repeat == config.LEAGUE_REPEAT_WORDS
+        shown = config.WATCH_RECENT_SHOWN if turn.known_numbers else config.WATCH_RECENT_KEEP
+        turn.avoid, turn.avoid_words = self.recent_comments[-shown:], repeat
+        turn.comment = True
         await asyncio.wait([turn.task])
         if turn.spoken:                                  # not in memory, so he'd repeat himself without this
             self.recent_comments = (self.recent_comments + [" ".join(turn.spoken)])[-config.WATCH_RECENT_KEEP:]
             self.overheard.said(" ".join(turn.spoken))   # "what did you say about the storm?" later
+            self.since_simile = 0 if any(map(is_simile, turn.spoken)) else self.since_simile + 1
+        return bool(turn.spoken)
 
     async def callout(self, *lines: str):
         """A danger callout (watch.py on_hud, phase 5) or a new score: pre-written, no LLM. Not remembered, no follow-up
@@ -1830,9 +1836,10 @@ class Garbis:
                 if told:
                     continue                                  # the rest of a made-up "Stream ended. That was it."
                 s = in_character(s, self.brain.mode)          # locked in: no beeps, "sir"
-                if s and turn.event and lost and not kept and leans_on_previous(s):
+                if s and turn.event and lost and not kept and (
+                        leans_on_previous(s) or turn.comment and len(s.split()) <= 2):
                     log.info("Garbis: (dropped leftover %r)", s)
-                    continue                                  # "And you're already on it." with nothing before it
+                    continue                                  # "And you're already on it.", "Got it." with nothing before it
                 lost = lost or not kept                       # stays True only if this one is dropped below
                 if s and turn.fixed is None and turn.text and not turn.event and claims_stream(turn.text, s):
                     log.warning("Garbis: (dropped %r: he didn't do anything to the stream)", s)
@@ -1842,6 +1849,12 @@ class Garbis:
                     cut = True
                     continue                                  # "You're not just playing—you're carving a legacy"
                 cut = False
+                if s and turn.comment and is_simile(s) and self.since_simile < config.SIMILE_EVERY:
+                    log.info("Garbis: (dropped simile %r)", s)
+                    continue                                  # "You're looting like you know where the drops are."
+                if s and turn.comment and not turn.known_numbers and reads_out(s, turn.about):
+                    log.info("Garbis: (dropped read-out %r)", s)
+                    continue                                  # "I'm gliding over ruins in Weeping Waters."
                 if s and self.brain.mode == "high" and turn.fixed is None and has_sir(s):
                     if turn.id - self._last_sir_turn < config.SIR_EVERY_TURNS:
                         s = drop_sir(s)                       # "Got it, sir." -> "Got it." (not every reply)

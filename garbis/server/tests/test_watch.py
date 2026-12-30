@@ -342,6 +342,57 @@ async def test_comments_dont_repeat_earlier_ones():
     assert "You already said: Nice one." in brain.texts[-1]
 
 
+async def test_each_comment_has_another_angle():
+    g, app, brain, voice, w = await watching()
+    brain.replies = ["Nice one.", "Check that barn first."]
+    for _ in range(2):
+        g.last_talk_at = g.last_turn_end = -1e9
+        w.next_filler_at = 0.0
+        await w.on_scene("PLAYING", "looting in a barn")
+        await idle(g)
+    assert config.WATCH_ANGLES[0] in brain.texts[-2] and config.WATCH_ANGLES[1] in brain.texts[-1]
+    assert "looting in a barn" in brain.texts[-1] and "already said" not in brain.texts[-1]
+
+
+async def test_a_simile_is_dropped_and_the_next_look_tries_again():
+    g, app, brain, voice, w = await watching()
+    brain.replies = ["You’re looting like you know where the drops are."]
+    g.last_talk_at = -1e9
+    await w.on_scene("PLAYING", "looting in a barn")
+    await idle(g)
+    assert voice.spoken == [] and g.recent_comments == []
+    assert w.next_filler_at <= time.monotonic() and w.angle == 1
+
+
+async def test_a_scrap_after_a_dropped_sentence_is_dropped():
+    g, app, brain, voice, w = await watching()
+    brain.replies = ["Looting an ammo box on the roof.", "Got it."]
+    g.last_talk_at = -1e9
+    await w.on_scene("PLAYING", "looting an ammo box on the roof")
+    await idle(g)
+    assert voice.spoken == []
+
+
+async def test_a_simile_now_and_then_is_fine():
+    g, app, brain, voice, w = await watching()
+    line = "You’re looting like you know where the drops are."
+    brain.replies = [line]
+    g.last_talk_at, g.since_simile = -1e9, config.SIMILE_EVERY
+    await w.on_scene("PLAYING", "looting in a barn")
+    await idle(g)
+    assert voice.spoken == [line] and g.since_simile == 0
+
+
+async def test_a_copied_example_isnt_a_scene():
+    g, app, brain, voice, w = await watching()
+    assert parse_scene("PLAYING | " + config.SCENE_EXAMPLES[0]) == ("PLAYING", "")
+    assert parse_scene("MENU | " + config.SCENE_EXAMPLES[1]) == ("MENU", "")
+    g.last_talk_at = -1e9
+    await w.on_scene("PLAYING", "")
+    await idle(g)
+    assert voice.spoken == []
+
+
 async def test_watch_reloads_vision_at_a_quiet_moment():
     g, app, brain, voice, w = await watching()
     brain.refresh_due = True

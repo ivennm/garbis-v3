@@ -262,3 +262,34 @@ def continues_dropped(text: str) -> bool:
     """The second half of a sentence the splitter cut, after the first half was dropped: starts in lowercase."""
     s = text.lstrip(" \"'“‘—–-")
     return bool(s) and s[0].islower()
+
+
+# 2026-12-29: "You're looting like you know where the drops are.", "...like it's your second skin", "smooth as glass":
+# nearly every Fortnite comment was a simile. Not "looks like a chest", "I'd like a turn", "do it like that".
+_SIMILE = re.compile(
+    r"(?i)(?<!look )(?<!looks )(?<!looked )(?<!looking )(?<!sound )(?<!sounds )(?<!seem )(?<!seems )(?<!would )(?<!'d )"
+    r"(?<!’d )(?<!don't )(?<!don’t )(?<!\byou )(?<!\bi )"
+    r"\blike (?:you|it|he|she|they|we|i|there|a|an|the|some|someone|nobody|my|your|his|her|their)(?:['’]\w+)?\b(?!\s*[.!?…]*$)"
+    r"|\bas (?:if|though)\b|\blike (?:glass|butter|crazy|magic|lightning|clockwork)\b"
+    r"|\bas (?!soon|long|far|well|much|many)\w+ as (?:a|an|the)\b"
+    r"|\b(?:smooth|cold|cool|calm|quick|fast|sharp|clean|clear|quiet|silent|steady|solid|light|easy|slow|hard|tough|slick)"
+    r" as (?!ever\b|usual\b|always\b|before\b|possible\b|you\b|i\b|we\b|they\b|it\b|that\b|last\b)\w+")
+
+
+def is_simile(text: str) -> bool:
+    """Compares with "like ..." / "as ... as a ..." (config.SIMILE_EVERY: comments hardly ever may)."""
+    return bool(_SIMILE.search(text))
+
+
+_READ_OUT_SKIP = {"i'm", "you're", "i", "you", "am", "are", "is", "the", "a", "an", "in", "on", "at", "of", "over", "near",
+                  "with", "by", "and", "to", "while", "being", "right", "now", "still", "just"}
+
+
+def reads_out(text: str, scene: str) -> bool:
+    """Only reads the scene back ("I'm being shot at by an enemy near the farm."): nothing of his own in it. A question
+    isn't. One word in common ("Healing.") isn't enough to tell."""
+    if "?" in text:
+        return False
+    words = [w for x in _WORD.findall(text.lower()) if (w := x.replace("’", "'")) not in _READ_OUT_SKIP]
+    seen = {x.replace("’", "'") for x in _WORD.findall(scene.lower())}
+    return len(words) >= 2 and all(w in seen for w in words)

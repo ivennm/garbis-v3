@@ -1221,14 +1221,19 @@ SCENE_EVERY_CHATTY_S = 10
 SCENE_WIDTH = 1280                 # the app's 1920 px screenshot is shrunk to this first
 SCENE_MAX_AGE_S = 12               # an older screenshot isn't "now" (the app sends one every 5 s)
 # 2026-12-10: "Answer in this form: STATE | ..." got the template copied back ("STATE | PLAYING (in a match...)");
-# an example line fixed it.
+# example lines fixed it. 2026-12-29: but the vision model copies the examples too: "in the Fortnite lobby picking a
+# skin" was its answer for 10 of 20 real screenshots (gliding, healing, looting), so he kept joking about skins mid-match.
+# Now they're from other games, and a copied one counts as "couldn't tell" (watch.parse_scene).
+SCENE_EXAMPLES = ("feeding chickens next to a red barn", "choosing a race car")
+SCENE_COPIED = ("chickens", "race car")      # words that give a copied example away
 SCENE_PROMPT = (
-    "This is a live screenshot of my screen. Reply with ONE line: a state word, then \" | \", then what's happening "
-    "in under 12 words. Examples:\nFIGHT | building a ramp while an enemy shoots at me\nMENU | in the Fortnite "
-    "lobby picking a skin\nOTHER | a web browser with YouTube open\n\nState words: MENU (menus, lobby, loading, "
-    "queue, settings, map screen), PLAYING (in a match and calm: looting, moving, driving, healing), FIGHT (shooting, "
-    "building, being shot), WIN (victory screen), DEAD (eliminated, death screen, spectating), OTHER (not a game: "
-    "desktop, browser, video, test pattern, chat app).")
+    "This is a live screenshot of my screen. Reply with ONE line: a state word, then \" | \", then what my character is "
+    "doing and where, in under 12 words. Only what you can clearly see; leave out what you're not sure of. The form, "
+    f"from other games:\nPLAYING | {SCENE_EXAMPLES[0]}\nMENU | {SCENE_EXAMPLES[1]}\n"
+    "OTHER | a web browser with YouTube open\n\nState words: MENU (menus, lobby, loading, "
+    "queue, settings, map screen, match results), PLAYING (in a match and calm: looting, walking, driving, gliding, "
+    "healing), FIGHT (shooting, building, being shot), WIN (victory screen), DEAD (eliminated, death screen, spectating, "
+    "waiting to be rebooted), OTHER (not a game: desktop, browser, video, test pattern, chat app).")
 SCENE_STATES = ("MENU", "PLAYING", "FIGHT", "WIN", "DEAD", "OTHER")
 # Am I in a Fortnite match? (2026-12-14: "you're nearly dead", "teammate's down" during the Sonic movie: the HUD reader
 # took a movie frame's colours for bars, and the scene look called movie scenes FIGHT / PLAYING.) A yes/no look every
@@ -1248,7 +1253,8 @@ FILLER_MAX_S = 600
 FILLER_CHATTY_S = 20               # ...chatty: about every 20 s
 WATCH_QUIET_S = 300                # "garbis, quiet" (or stopping a callout) pauses comments this long
 WATCH_COMMENT_MAX_SENTENCES = 2    # the splitter makes "Victory! Well done, sir." two; a third gets cut
-WATCH_RECENT_KEEP = 5              # his last comments, shown so he doesn't repeat them
+WATCH_RECENT_KEEP = 12             # his last comments: a line that repeats one is dropped
+WATCH_RECENT_SHOWN = 5             # League and events: the last ones also go in the prompt (League checks only these)
 WATCH_NO_REPEAT = " You already said: {said}. Say something new, not the same joke or wording again."
 WATCH_LULL_S = 4.0                 # filler only after nobody (mic or call) has talked for this long (2026-12-10:
                                    # "You holding a balloon?" landed between my callouts to a friend mid-fight)
@@ -1257,9 +1263,23 @@ WATCH_EVENT_WAIT_S = 3             # an event comment waits this long for me / h
 # PLAIN asks for everyday words; speech.is_figurative drops that shape in code too.
 PLAIN = (" Plain everyday words, like you'd actually say out loud: no metaphors, no comparisons, no "
          "'not just X, you're Y', nothing about legacy, legend or glory.")
-WATCH_COMMENT_PROMPT = ("[Constant watch: you glance at my screen while I play. What's going on: {scene}. Say ONE "
-                        "short, natural line to me about it, like a friend watching me play: react, tease or hype, "
-                        "don't describe the screen. Under 12 words." + PLAIN + "]")
+# 2026-12-29: one fixed "react, tease or hype" prompt gave "You're looting like you know where the drops are." every
+# time. Now each comment comes from the next angle, like League's. Left out after trying them: "guess what happens next"
+# (made things up) and "tell the viewers" (only read the scene out). His last lines aren't shown to him here: he carried
+# the old scene into the new line. Code drops repeats, similes and read-out scenes (conversation.py).
+WATCH_COMMENT_PROMPT = ("[Constant watch: I'm playing Fortnite and you're watching with me. Right now I'm: {scene}. {angle} "
+                        "Say ONE short spoken line, under 12 words. Only talk about what I'm doing right now, and don't "
+                        "make up anything that happened. Say it literally: no metaphors, and never compare anything with "
+                        "'like' or 'as if'.]")
+WATCH_ANGLES = (
+    "React to what I'm doing right now, in a few words.",
+    "Give me one quick, useful tip for this.",
+    "Tease me a little about it, as a friend.",
+    "Say what you would do in my place, starting with I'd.",
+    "Ask me one short question about my plan.",
+    "Say if you think it's a good idea or a bad one, and why.",
+)
+SIMILE_EVERY = 15                  # a comment may use a simile ("like you own the place") once in this many; else dropped
 WATCH_EVENT_PROMPTS = {
     "WIN": "[Constant watch: I just won! What's on screen: {scene}. Celebrate in ONE short line, under 10 words." + PLAIN
            + "]",
