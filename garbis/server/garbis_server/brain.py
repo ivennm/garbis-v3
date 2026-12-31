@@ -9,6 +9,7 @@ has to read the new message each turn (0.3 s to first word instead of 2.4 s).
 """
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import logging
@@ -53,6 +54,12 @@ class Brain:
         # One image at a time on the vision model (2026-12-10): a constant-watch look still running when a screen
         # question started crashed Ollama's vision runner on the 3060 ("model runner has unexpectedly stopped").
         self.vision_lock = asyncio.Lock()
+        # The main card's own copy of the vision model, for my questions (config.SIDE_JOBS without "questions"). Its own
+        # lock, so a question doesn't wait for a slow look on the second card. Order: vision_lock first, then this one.
+        self.eyes_lock = asyncio.Lock()
+        self.eyes_ready = False           # loaded and practised (keep_eyes)
+        self.eyes_images = 0              # like images_seen, for that copy
+        self._voice_misses = 0
         self.images_seen = 0              # images since the vision model was last (re)loaded (refresh_vision)
 
     @staticmethod
@@ -153,7 +160,73 @@ class Brain:
                     self._side_failed("a check", e)
             if not self.side_ready:
                 await self.warm_side()
+            await self.keep_eyes()
             await asyncio.sleep(config.SIDE_RETRY_S)
+
+    def _fits_here(self) -> bool:
+        talk, vision = self.vram_gb.get(_full_name(self.model)), self.vram_gb.get(_full_name(config.VISION_MODEL))
+        return talk is not None and vision is not None and talk + vision <= config.VRAM_BUDGET_GB
+
+    def questions_here(self) -> bool:
+        """My screen questions go to the main card's own copy of the vision model, and it's ready."""
+        return self.eyes_ready and self._fits_here()
+
+    async def _voice_up(self) -> bool:
+        """The local voice, when it's on this machine. It needs 2 GB to start, 1 GB after (2026-12-30: it ran out of
+        memory starting next to both models), so the extra vision copy waits for it and makes room if it's gone."""
+        url = config.LOCAL_VOICE_URL.rstrip("/")
+        if "127.0.0.1" not in url and "localhost" not in url:
+            return True
+        try:
+            async with httpx.AsyncClient(timeout=3) as c:
+                return (await c.get(url + "/health")).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    async def keep_eyes(self):
+        """Keeps the main card's copy of the vision model loaded, when it has one. Best effort."""
+        if self.side is None or config.SIDE_JOBS & {"questions"} or "vision" not in config.SIDE_JOBS:
+            return
+        if not self._fits_here():                        # regular mode's model fills the card
+            self.eyes_ready = False
+            return
+        if self.eyes_lock.locked():
+            return
+        vision, options = config.VISION_MODEL, config.VISION_OPTIONS
+        try:
+            ps = await self.client.ps()
+            there = {m.get("name") or m.get("model") for m in ps.get("models", []) or []}
+            loaded = _full_name(vision) in there
+            self._voice_misses = 0 if await self._voice_up() else self._voice_misses + 1
+            if self._voice_misses:
+                if self._voice_misses >= 2 and loaded:
+                    self.eyes_ready = False
+                    await self.client.generate(model=vision, prompt="", keep_alive=0)
+                    log.warning("brain: the voice is down; unloaded %s to give it room to start", vision)
+                return
+            if _full_name(self.model) not in there:
+                return                                   # the talking model loads first (ready.py)
+            due = 0 < config.VISION_REFRESH_EVERY <= self.eyes_images
+            if loaded and self.eyes_ready and not due:
+                return
+            async with self.eyes_lock:
+                self.eyes_ready = False                  # questions go to the second card meanwhile
+                if loaded and due:
+                    await self.client.generate(model=vision, prompt="", keep_alive=0)
+                await self.client.generate(model=vision, prompt="", keep_alive=config.OLLAMA_KEEP_ALIVE,
+                                           options={"num_ctx": options["num_ctx"], "num_gpu": config.OLLAMA_NUM_GPU})
+                await self.client.chat(                  # the first picture after a load is slow
+                    model=vision, stream=False, think=False, keep_alive=config.OLLAMA_KEEP_ALIVE,
+                    messages=[{"role": "user", "content": "Say ok.",
+                               "images": [base64.b64encode(_blank_jpeg()).decode()]}],
+                    options=dict(options, num_predict=2))
+                self.eyes_images = 0
+                self.eyes_ready = self._fits_here()      # (a mode switch meanwhile)
+            log.info("brain: %s loaded on the main card too, for screen questions", vision)
+        except Exception as e:
+            self.eyes_ready = False
+            log.warning("brain: no vision model on the main card (%s: %s); the second card answers screen questions",
+                        type(e).__name__, e)
 
     @property
     def spec(self) -> dict:
@@ -227,8 +300,7 @@ class Brain:
         looks then, so a scene look never unloads the model I'm talking to. Always, on the second card."""
         if self.side_does("vision"):
             return True
-        talk, vision = self.vram_gb.get(_full_name(self.model)), self.vram_gb.get(_full_name(config.VISION_MODEL))
-        return talk is not None and vision is not None and talk + vision <= config.VRAM_BUDGET_GB
+        return self._fits_here()
 
     async def scene(self, image: bytes, prompt: str = config.SCENE_PROMPT, limit: int = 30) -> str:
         """Constant watch (watch.py): "STATE | what's happening" for a JPEG of the screen (or the answer to another
@@ -239,7 +311,9 @@ class Brain:
         side = self.side_does("vision")
         if self.side is not None and not side and not self.vision_fits():
             return ""                                        # second card down: never push out the talking model
-        async with self.vision_lock:
+        if not side and self.eyes_lock.locked():
+            return ""
+        async with self.vision_lock, (contextlib.nullcontext() if side else self.eyes_lock):
             self.images_seen += 1
             await self.only_loaded(config.VISION_MODEL, side=side)      # keeps the talking model (vision_fits)
             look = (self.side if side else self.client).chat(
@@ -267,7 +341,7 @@ class Brain:
         look or screen question runs meanwhile. Best effort."""
         side = self.side_does("vision")
         client = self.side if side else self.client
-        async with self.vision_lock:
+        async with self.vision_lock, (contextlib.nullcontext() if side else self.eyes_lock):
             try:
                 if side:
                     self.side_ready = False              # nothing goes there until it's loaded and warmed up again
@@ -330,6 +404,7 @@ class Brain:
         if mode not in config.MODES:
             raise ValueError(f"unknown mode {mode!r}")
         self.mode = mode
+        self.eyes_ready = False    # run_side brings it back if it fits next to this mode's model
         await self.warmup()        # unloads the other mode's model first (only_loaded)
         await self.reprime()
 
@@ -507,6 +582,20 @@ class Brain:
         # Cancelling the task that iterates this closes the HTTP stream,
         # which makes Ollama stop generating immediately.
         if image is not None:
+            if self.questions_here():
+                said = False
+                try:
+                    async with self.eyes_lock:
+                        self.eyes_images += 1
+                        async for sentence in self._stream(text, source, image, context, long):
+                            said = True
+                            yield sentence
+                    return
+                except Exception as e:
+                    self.eyes_ready = False
+                    log.warning("brain: a screen question failed on the main card (%s: %s)", type(e).__name__, e)
+                    if said:
+                        return
             async with self.vision_lock:                  # waits for a scene look in flight (~1.2 s at most)
                 self.images_seen += 1
                 if self.side_does("vision"):
@@ -520,8 +609,9 @@ class Brain:
                         self._side_failed("a screen question", e)
                         if said:                          # half an answer is out: don't start over
                             return
-                async for sentence in self._stream(text, source, image, context, long):
-                    yield sentence
+                async with self.eyes_lock:
+                    async for sentence in self._stream(text, source, image, context, long):
+                        yield sentence
             return
         async for sentence in self._stream(text, source, image, context, long, aside):
             yield sentence

@@ -1,24 +1,25 @@
 # A second Ollama for the second graphics card (ARCHITECTURE.md §8p, 2026-12-29).
 #
-#   1. nvidia-smi -L                          -> copy the second card's GPU-... id into CUDA_VISIBLE_DEVICES below
-#   2. sudo cp ollama-side.service /etc/systemd/system/ && sudo systemctl daemon-reload
-#   3. sudo systemctl enable --now ollama-side
-#   4. server/.env: GARBIS_SIDE_OLLAMA_HOST=http://127.0.0.1:11435, then sudo systemctl restart garbis
-#
-# The main Ollama must be pinned to the other card the same way (sudo systemctl edit ollama), with OLLAMA_VULKAN=0:
-# through Vulkan it can see both cards whatever CUDA_VISIBLE_DEVICES says.
+# The id below is mc-server's GTX 1660 Super (`nvidia-smi -L`). The main Ollama is pinned to the RTX 3060 by
+# ollama-main-gpu.conf: install both, then set GARBIS_SIDE_OLLAMA_HOST=http://127.0.0.1:11435 in server/.env.
+#   sudo cp ollama-side.service /etc/systemd/system/
+#   sudo cp ollama-main-gpu.conf /etc/systemd/system/ollama.service.d/zz-garbis-gpu.conf
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ollama-side && sudo systemctl restart ollama
 
 [Unit]
 Description=Ollama for Garbis's second graphics card
 After=network-online.target
 
 [Service]
+# At boot Ollama can start before the cards' device files exist, and then it uses the processor (2026-12-30).
+ExecStartPre=-+/usr/bin/nvidia-modprobe -c 0 -c 1
+ExecStartPre=-+/usr/bin/nvidia-modprobe -u -c 0
 ExecStart=/usr/local/bin/ollama serve
 User=ollama
 Group=ollama
 Restart=always
 RestartSec=3
-Environment="CUDA_VISIBLE_DEVICES=GPU-PUT-THE-SECOND-CARDS-ID-HERE"
+Environment="CUDA_VISIBLE_DEVICES=GPU-2dfa7032-e4a7-8339-82dc-615b203fa7e6"
 Environment="OLLAMA_VULKAN=0"
 # Only this machine can reach it. Uses the same model files as the main Ollama.
 Environment="OLLAMA_HOST=127.0.0.1:11435"

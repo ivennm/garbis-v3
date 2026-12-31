@@ -1,0 +1,27 @@
+# Garbis's locked-in voice on mc-server's RTX 3060 (2026-12-30; it was on the Windows PC before).
+#   sudo cp garbis-voice.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now garbis-voice
+# Check: curl localhost:8770/health
+[Unit]
+Description=Garbis voice (F5 clone)
+Before=garbis.service
+
+[Service]
+User=iven
+Group=iven
+WorkingDirectory=/home/iven/code/projects/garbis/garbis-v3/garbis/voice
+ExecStartPre=-+/usr/bin/nvidia-modprobe -c 0 -c 1
+ExecStartPre=-+/usr/bin/nvidia-modprobe -u -c 0
+ExecStart=/home/iven/code/projects/garbis/vc/cand/f5venv/bin/python voice_server.py
+Environment="CUDA_VISIBLE_DEVICES=GPU-f591e94a-c4a0-217a-66b4-df5756c2c86f"
+# The model is in ./models and never downloaded, so the voice can't change on its own.
+Environment="HF_HUB_OFFLINE=1"
+Environment="VOICE_BIND=127.0.0.1"
+Environment="VOICE_PORT=8770"
+Environment="VOICE_STEPS=16"
+Environment="VOICE_HALF=1"
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

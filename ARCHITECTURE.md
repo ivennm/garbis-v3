@@ -495,7 +495,10 @@ until "Let Garbis control this PC" is turned on in its tray menu or settings. `/
 Off unless `GARBIS_SIDE_OLLAMA_HOST` is set. The main card keeps talking and the voice; a second Ollama pinned to the
 other card (`server/ollama-side.service`) takes the jobs in `GARBIS_SIDE_JOBS`:
 
-- `vision`: scene looks, screen questions, the League score. The talking model is never unloaded for them.
+- `vision`: scene looks, the League score. The talking model is never unloaded for them.
+- `questions`: off by default. My questions about the screen. Without it the main card keeps its own copy of the vision
+  model for them (`brain.keep_eyes`) while it fits next to the talking model and the voice is up; otherwise the second
+  card answers. Measured 2026-12-30 with 3 frames: first words in 1.5 s on the 3060, 9.2 s on the 1660 Super.
 - `viewers`: off by default. Replies in Twitch chat, with a short prompt and none of the memory (`SIDE_CHAT_SYSTEM`).
 - `moderation`: off by default. Turn it on only if `tools/second_card_check.py` shows it judges as well as the main model.
 
@@ -505,8 +508,11 @@ background looks are skipped unless they fit there. Whisper: leave `GARBIS_STT_U
 
 | Card | `.env` |
 |---|---|
-| 1660 Super (6 GB) | not measured: try `vision` (goal 1.5 s a look), then `GARBIS_VISION_MODEL=qwen3.5:4b`, then `viewers` |
+| 1660 Super (6 GB) | `vision` + whisper (`GARBIS_STT_GPU`). qwen3.5:2b there: 2.9 s a look (over the 1.5 s goal), 8 of 8 harmless messages called bannable, vague chat replies |
 | 1650 (4 GB) | whisper only (`GARBIS_STT_GPU`), no second Ollama. qwen3.5:2b there: 4.5 s a look, 8 of 8 harmless messages called bannable, vague chat replies |
+
+Since 2026-12-30 both cards are in mc-server: `server/ollama-main-gpu.conf` pins the main Ollama to the 3060,
+`voice/garbis-voice.service` runs the voice there. `tools/setup_bench.py` compares ways to split the work.
 
 ## 9. Text for speech
 

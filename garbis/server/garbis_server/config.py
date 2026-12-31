@@ -50,12 +50,15 @@ MODEL_VRAM_GB = {                  # measured with num_ctx 4096 (ollama ps); lea
 # card he talks with. Empty host = no second card, everything as before. When it fails, questions and chat replies go to
 # the main card until its models are loaded again, and background looks are skipped unless they fit there.
 SIDE_OLLAMA_HOST = os.getenv("GARBIS_SIDE_OLLAMA_HOST", "")
-# vision (scene looks, screen questions, the League score), viewers (replies in Twitch chat), moderation. Moderation
+# vision (scene looks, the League score), questions (about the screen), viewers (replies in Twitch chat), moderation. Moderation
 # only once tools/second_card_check.py shows the smaller model judges as well: it can end in a ban.
 # Measured 2026-12-29, qwen3.5:2b on the GTX 1650: 4.5 s a look (0.7-1 s on the 3060), all 8 harmless test messages
-# called bannable, and vague chat replies. So that card is for whisper only; the 1660 Super isn't measured yet.
+# called bannable, and vague chat replies. So that card is for whisper only. The 1660 Super: 2.9 s a look, same misjudging.
 SIDE_JOBS = frozenset(j.strip().lower() for j in os.getenv("GARBIS_SIDE_JOBS", "vision").split(",") if j.strip())
-SIDE_JOBS_KNOWN = frozenset({"vision", "viewers", "moderation"})
+SIDE_JOBS_KNOWN = frozenset({"vision", "questions", "viewers", "moderation"})
+# 2026-12-30: "what's on my screen?" (3 frames) got its first words in 9.2 s on the GTX 1660 Super, 1.5 s on the 3060.
+# So without "questions" in SIDE_JOBS, the main card keeps its own copy of the vision model for my questions whenever it
+# fits next to the talking model (VRAM_BUDGET_GB) and the voice is up; otherwise the second card answers them.
 SIDE_CHAT_MODEL = os.getenv("GARBIS_SIDE_CHAT_MODEL", "")    # empty = the vision model does the chat jobs too (one copy)
 SIDE_VRAM_BUDGET_GB = float(os.getenv("GARBIS_SIDE_VRAM_BUDGET_GB", "0"))   # like VRAM_BUDGET_GB, for that card
 SIDE_CONNECT_S = 2.0

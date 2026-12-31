@@ -129,6 +129,83 @@ async def test_planned_vision_reload_happens_on_that_card():
     assert b.side_ready and side.loaded == [VISION] and b.images_seen == 0
 
 
+# ---- my screen questions on the main card's own copy (2026-12-30: 1.5 s there, 9.2 s on the GTX 1660 Super) ----
+@pytest.fixture
+def room(monkeypatch):
+    """Both models fit on the main card, and the voice answers."""
+    monkeypatch.setattr(config, "VRAM_BUDGET_GB", 99.0)
+    monkeypatch.setattr(config, "LOCAL_VOICE_URL", "")
+
+
+async def test_questions_use_the_main_cards_copy_and_looks_the_second_card(room):
+    b, main, side = make()
+    await b.keep_eyes()
+    assert b.questions_here() and set(main.loaded) == {TALK, VISION}
+    main.chats.clear()
+    async with b.vision_lock:                           # a slow look is running over there: no waiting for it
+        assert await asyncio.wait_for(ask(b), 1) == ["I see a panda."]
+    assert len(main.chats) == 1 and not side.chats
+    await b.scene(b"jpg")
+    assert len(main.chats) == 1 and len(side.chats) == 1
+    assert TALK in main.loaded and not main.unloaded
+
+
+async def test_no_room_or_not_loaded_yet_means_the_second_card_answers(monkeypatch, room):
+    b, main, side = make()
+    assert await ask(b) == ["I see a panda."] and side.chats and not main.chats      # not loaded yet
+    monkeypatch.setattr(config, "VRAM_BUDGET_GB", 0.0)
+    await b.keep_eyes()
+    assert not b.questions_here() and main.loaded == [TALK]
+
+
+async def test_questions_job_keeps_them_on_the_second_card(monkeypatch, room):
+    monkeypatch.setattr(config, "SIDE_JOBS", frozenset({"vision", "questions"}))
+    b, main, side = make()
+    await b.keep_eyes()
+    assert not b.questions_here() and main.loaded == [TALK]
+
+
+async def test_a_failed_question_on_the_main_card_goes_to_the_second(room):
+    b, main, side = make()
+    await b.keep_eyes()
+    main.broken = True
+    assert await ask(b) == ["I see a panda."] and side.chats and not b.eyes_ready
+
+
+async def test_the_copy_makes_room_for_the_voice_to_start(monkeypatch, room):
+    b, main, side = make()
+    await b.keep_eyes()
+    up = False
+
+    async def voice_up():
+        return up
+
+    monkeypatch.setattr(b, "_voice_up", voice_up)
+    await b.keep_eyes()
+    assert VISION in main.loaded                        # one missed answer isn't "down"
+    await b.keep_eyes()
+    assert main.loaded == [TALK] and not b.questions_here()
+    up = True
+    await b.keep_eyes()
+    assert b.questions_here()
+
+
+async def test_a_mode_switch_waits_for_the_copy_again(room):
+    b, main, side = make()
+    await b.keep_eyes()
+    await b.switch_mode("low")
+    assert not b.questions_here()
+
+
+async def test_the_copy_is_reloaded_after_many_questions(monkeypatch, room):
+    monkeypatch.setattr(config, "VISION_REFRESH_EVERY", 2)
+    b, main, side = make()
+    await b.keep_eyes()
+    await ask(b), await ask(b)
+    await b.keep_eyes()
+    assert main.unloaded == [VISION] and b.questions_here() and b.eyes_images == 0
+
+
 def test_no_host_or_the_same_host_means_no_second_card(monkeypatch):
     monkeypatch.setattr(config, "SIDE_OLLAMA_HOST", "")
     assert Brain(Memory(None, 10), client=FakeOllama()).side is None

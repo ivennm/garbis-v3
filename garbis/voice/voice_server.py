@@ -7,7 +7,7 @@ The model and the reference clip are local files, so the voice never changes unl
     GET  /health                                  -> {"ok": true, "steps": 32, ...}
 
 One request at a time (the GPU does one sentence at a time anyway); others wait their turn.
-Settings come from the environment: VOICE_PORT, VOICE_STEPS, VOICE_SPEED, VOICE_REF, VOICE_DEVICE, VOICE_MODEL_DIR,
+Settings come from the environment: VOICE_BIND, VOICE_PORT, VOICE_STEPS, VOICE_SPEED, VOICE_REF, VOICE_DEVICE, VOICE_MODEL_DIR,
 VOICE_HALF (1 = fp16 model: 2.2x faster on the RTX 3060; keep 0 on the GTX 1650, where fp16 is 4x slower).
 
 The model files are local (VOICE_MODEL_DIR, default ./models), never fetched at startup:
@@ -48,6 +48,7 @@ REF_AUDIO = str(HERE / os.getenv("VOICE_REF", "ryan-ref-calm.wav"))
 REF_TEXT = ("Right, so the quickest fix is to restart the router, then check if the lights come back. "
             "If that doesn't work, it's probably your ISP, not you.")
 PORT = int(os.getenv("VOICE_PORT", "8770"))
+BIND = os.getenv("VOICE_BIND", "0.0.0.0")           # 127.0.0.1 when Garbis is on the same machine
 STEPS = int(os.getenv("VOICE_STEPS", "32"))        # 2026-12-14: 32 = the sample the user picked
 SPEED = float(os.getenv("VOICE_SPEED", "1.0"))
 DEVICE = os.getenv("VOICE_DEVICE", "cuda")
@@ -148,7 +149,7 @@ def main():
     log.info("warm: %.2f s for %.2f s of audio", took, secs)
     if DEVICE.startswith("cuda"):
         log.info("VRAM peak %.2f GB", torch.cuda.max_memory_allocated() / 1e9)
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv = ThreadingHTTPServer((BIND, PORT), Handler)
     log.info("listening on :%d, %d steps, %s", PORT, STEPS, "fp16" if HALF else "fp32")
     srv.serve_forever()
 
